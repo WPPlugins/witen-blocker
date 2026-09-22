@@ -1,0 +1,10 @@
+{
+    "name": "witen/witen-wordpress",
+    "description": "Lightweight WordPress security with Witen threat intelligence and Warden integration",
+    "type": "wordpress-plugin",
+    "license": "GPL-2.0-or-later",
+    "require": {
+        "woocommerce/action-scheduler": "^3.9",
+        "witen/witen-php": "^1.0"
+    }
+}

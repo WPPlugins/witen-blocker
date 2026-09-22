@@ -1,0 +1,7 @@
+# BEGIN Witen Hardening
+# Disable XML-RPC
+<Files xmlrpc.php>
+    Require all denied
+</Files>
+
+# END Witen Hardening

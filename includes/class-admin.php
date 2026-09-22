@@ -1,0 +1,1650 @@
+<?php
+/**
+ * Witen Admin — dashboard, IP management, and settings pages.
+ *
+ * @package Witen
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+    exit;
+}
+
+require_once __DIR__ . '/class-admin-actions.php';
+require_once __DIR__ . '/class-admin-scan-data.php';
+
+require_once __DIR__ . '/class-network-policy.php';
+
+require_once __DIR__ . '/class-paths.php';
+
+class Witen_Admin {
+
+    const MENU_SLUG    = 'witen';
+    const CAPABILITY   = 'manage_options';
+
+    public function __construct() {
+        add_action( 'admin_menu', [ $this, 'register_menu' ] );
+        add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_assets' ] );
+        add_action( 'admin_post_witen_block_ip', [ $this, 'handle_block_ip' ] );
+        add_action( 'admin_post_witen_unblock_ip', [ $this, 'handle_unblock_ip' ] );
+        add_action( 'admin_post_witen_allowlist_ip', [ $this, 'handle_allowlist_ip' ] );
+        add_action( 'admin_post_witen_unallowlist_ip', [ $this, 'handle_unallowlist_ip' ] );
+        add_action( 'admin_post_witen_bulk_action', [ $this, 'handle_bulk_action' ] );
+        add_action( 'admin_post_witen_save_settings', [ $this, 'handle_save_settings' ] );
+        add_action( 'admin_post_witen_save_bots', [ $this, 'handle_save_bots' ] );
+		add_action( 'admin_post_witen_integrity_action', [ $this, 'handle_integrity_action' ] );
+		add_action( 'admin_post_witen_save_login_slug', [ $this, 'handle_save_login_slug' ] );
+		add_action( 'admin_post_witen_htaccess_toggle', [ $this, 'handle_htaccess_toggle' ] );
+		add_action( 'admin_post_witen_save_advanced', [ $this, 'handle_save_advanced' ] );
+		add_action( 'admin_post_witen_save_htaccess', [ $this, 'handle_save_htaccess' ] );
+    }
+
+    // ----------------------------------------------------------------
+    // Menu
+    // ----------------------------------------------------------------
+
+    public function register_menu() {
+        add_menu_page(
+            'Witen',
+            'Witen',
+            self::CAPABILITY,
+            self::MENU_SLUG,
+            [ $this, 'render_dashboard' ],
+            'dashicons-shield',
+            80
+        );
+
+        add_submenu_page(
+            self::MENU_SLUG,
+            'Witen — Dashboard',
+            'Dashboard',
+            self::CAPABILITY,
+            self::MENU_SLUG,
+            [ $this, 'render_dashboard' ]
+        );
+
+        add_submenu_page(
+            self::MENU_SLUG,
+            'Witen — IP Blocklist',
+            'IP Blocklist',
+            self::CAPABILITY,
+            self::MENU_SLUG . '-blocked',
+            [ $this, 'render_blocked_ips' ]
+        );
+
+        add_submenu_page(
+            self::MENU_SLUG,
+            'Witen — Allowlist',
+            'Allowlist',
+            self::CAPABILITY,
+            self::MENU_SLUG . '-allowlist',
+            [ $this, 'render_allowlist' ]
+        );
+
+        add_submenu_page(
+            self::MENU_SLUG,
+            'Witen — Settings',
+            'Settings',
+            self::CAPABILITY,
+            self::MENU_SLUG . '-settings',
+            [ $this, 'render_settings' ]
+        );
+
+        add_submenu_page(
+            self::MENU_SLUG,
+            'Witen — Bots',
+            'Known Bots',
+            self::CAPABILITY,
+            self::MENU_SLUG . '-bots',
+            [ $this, 'render_bots' ]
+        );
+
+        add_submenu_page(
+            self::MENU_SLUG,
+            'Witen — Security Scan',
+            'Security Scan',
+            self::CAPABILITY,
+            self::MENU_SLUG . '-scan',
+            [ $this, 'render_security_scan' ]
+        );
+
+        add_submenu_page(
+            self::MENU_SLUG,
+            'Witen — .htaccess',
+            '.htaccess',
+            self::CAPABILITY,
+            self::MENU_SLUG . '-htaccess',
+            [ $this, 'render_htaccess_management' ]
+        );
+    }
+
+    public function enqueue_assets( $hook ) {
+        if ( $hook !== 'toplevel_page_witen' && ! in_array( $hook, [ 'witen_page_witen-blocked', 'witen_page_witen-allowlist', 'witen_page_witen-settings', 'witen_page_witen-bots', 'witen_page_witen-scan', 'witen_page_witen-htaccess' ], true ) ) {
+            return;
+        }
+        wp_enqueue_style( 'witen-admin', plugins_url( 'assets/admin.css', dirname( __DIR__ ) . '/witen-blocker.php' ), [], Witen_Core::PLUGIN_VERSION );
+        wp_enqueue_script( 'witen-admin', plugins_url( 'assets/admin.js', dirname( __DIR__ ) . '/witen-blocker.php' ), [], Witen_Core::PLUGIN_VERSION, true );
+    }
+
+    // ----------------------------------------------------------------
+    // Dashboard
+    // ----------------------------------------------------------------
+
+    public function render_dashboard() {
+        $core = Witen_Core::get_instance();
+        $now  = time();
+        $net  = $core->fetch_network_stats();
+        ?>
+        <div class="wrap witen-wrap">
+            <h1>Witen Security <span class="witen-badge" style="vertical-align: middle;">Version <?php echo esc_html( Witen_Core::PLUGIN_VERSION ); ?></span></h1>
+
+            <div class="witen-status">
+                <div class="witen-stat <?php echo $core->is_using_socket() ? 'good' : ''; ?>">
+                    <div class="witen-stat-value">
+                        <?php echo $core->is_using_socket() ? 'Warden Socket' : 'Collector API'; ?>
+                    </div>
+                    <div class="witen-stat-label">Connection Mode</div>
+                </div>
+                <a href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-blocked' ) ); ?>" class="witen-stat witen-stat-link">
+                    <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( count( $core->get_bad_ips() ) ) ); ?></div>
+                    <div class="witen-stat-label">IPs on Blocklist</div>
+                </a>
+                <a href="#witen-blocks-chart" class="witen-stat witen-stat-link">
+                    <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $core->get_blocks_total() ) ); ?></div>
+                    <div class="witen-stat-label">WordPress-Layer Blocks</div>
+                </a>
+				<p class="description" style="flex-basis: 100%; margin: -12px 0 4px;">
+					WordPress-layer blocks are requests stopped by this plugin inside WordPress/PHP. They remain controlled by the settings in this WordPress dashboard when connected through Warden and are separate from Warden firewall blocks.
+				</p>
+                <?php if ( $core->is_htaccess_enforcement_active() ) : ?>
+                <p class="description" style="flex-basis: 100%; margin: -12px 0 4px;">
+                    .htaccess blocks are recorded in your hosting provider's web server access logs and are not included in this WordPress-layer count.
+                </p>
+                <?php endif; ?>
+                <a href="#witen-recent-events" class="witen-stat witen-stat-link">
+                    <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $core->get_events_reported() ) ); ?></div>
+                    <div class="witen-stat-label">Events Recorded</div>
+                </a>
+                <?php if ( class_exists( 'Witen_Spam' ) ) : ?>
+                <div class="witen-stat<?php echo Witen_Spam::get_total_blocked() > 0 ? ' good' : ''; ?>">
+                    <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( Witen_Spam::get_total_blocked() ) ); ?></div>
+                    <div class="witen-stat-label">Comments Marked as Spam</div>
+                </div>
+                <?php endif; ?>
+                <?php if ( $net ) : ?>
+                <div class="witen-stat witen-network-stat">
+                    <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $net['total_ips'] ?? 0 ) ); ?></div>
+                    <div class="witen-stat-label">Network-Wide IPs</div>
+                </div>
+                <?php endif; ?>
+                <a href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ) ); ?>" class="witen-stat witen-stat-link">
+                    <div class="witen-stat-value">
+                        <?php echo esc_html( $core->is_using_socket() ? 'Via Warden' : ( $core->get_last_sync() ? human_time_diff( $core->get_last_sync(), $now ) . ' ago' : 'Never' ) ); ?>
+                    </div>
+                    <div class="witen-stat-label"><?php echo $core->is_using_socket() ? 'Intelligence Transport' : 'Last Sync'; ?></div>
+                </a>
+            </div>
+
+            <div class="witen-card">
+                <h2>Connection Status</h2>
+                <?php if ( $core->is_using_socket() ) : ?>
+                    <p><span class="witen-badge witen-badge-safe">Socket Configured</span>
+                    Connected to Warden over this host's Unix socket. WordPress policy remains controlled in this dashboard.</p>
+                    <p class="description">Warden 0.1.18 or later requires a separate credential for this site. Your server administrator must register the site's sensor ID and configure a private credential file for the PHP account. Review the latest background sync result to confirm access.</p>
+                <?php elseif ( $core->get_collector_url() ) : ?>
+                    <p><span class="witen-badge">Collector Configured</span>
+                    Collector URL: <?php echo esc_html( $core->get_collector_url() ); ?>. Configuration alone does not confirm a successful connection or event delivery.</p>
+                <?php else : ?>
+                    <p><span class="witen-badge witen-badge-danger">Not Connected</span>
+                    Configure a collector URL or ensure the warden socket is available.</p>
+                <?php endif; ?>
+                <p style="color: #646970; font-size: 13px;">
+                    Site ID: <code><?php echo esc_html( $core->get_site_id() ); ?></code>
+                </p>
+            </div>
+
+            <?php if ( $net ) : ?>
+            <div class="witen-card witen-network-stat">
+                <h2>Network Intelligence</h2>
+
+                <div class="witen-status" style="margin-bottom: 16px;">
+                    <div class="witen-stat">
+                        <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $net['ips_blocked_24h'] ?? 0 ) ); ?></div>
+                        <div class="witen-stat-label">IPs Observed (24h)</div>
+                    </div>
+                    <?php if ( isset( $net['sensor_contribution'] ) ) : ?>
+                    <div class="witen-stat good">
+                        <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $net['sensor_contribution']['ips_contributed'] ?? 0 ) ); ?></div>
+                        <div class="witen-stat-label">Unique IPs Reported by This Site</div>
+                    </div>
+                    <?php endif; ?>
+                </div>
+
+                <?php if ( isset( $net['sensor_contribution'] ) ) : $sc = $net['sensor_contribution']; ?>
+                    <p style="color: #646970; font-size: 13px;">
+                        The collector retains <strong><?php echo esc_html( number_format_i18n( $sc['events_reported'] ?? 0 ) ); ?></strong> events
+                        with <strong><?php echo esc_html( number_format_i18n( $sc['ips_contributed'] ?? 0 ) ); ?></strong> unique IPs reported by this site.
+                    </p>
+                <?php endif; ?>
+                <p style="color: #646970; font-size: 12px; margin-top: 12px;">
+                    Network intelligence is refreshed during background maintenance.
+                    These cached counts reflect the last successful refresh. Only IPs Observed (24h) uses a 24-hour window; site contribution counts cover events retained by the collector.
+                    Observed IPs are not necessarily malicious or blocked.
+                </p>
+            </div>
+            <?php else : ?>
+            <div class="witen-card witen-network-stat">
+                <h2>Network Intelligence</h2>
+                <p style="color: #646970;">
+                    <?php if ( $core->get_collector_url() || $core->is_using_socket() ) : ?>
+                        Network-wide stats are awaiting the next successful background refresh.
+                    <?php else : ?>
+                        Configure a collector URL in Settings to see network-wide threat intelligence.
+                    <?php endif; ?>
+                </p>
+            </div>
+            <?php endif; ?>
+
+            <div class="witen-card" id="witen-blocks-chart">
+                <h2>WordPress-Layer Blocks Over Time</h2>
+                <?php $bydate = $core->get_blocks_by_date(); ?>
+                <?php if ( empty( $bydate ) ) : ?>
+                    <p style="color: #646970;">No blocks recorded yet. Blocks will appear here as they happen.</p>
+                <?php else : ?>
+                    <?php ksort( $bydate ); $dates = array_keys( $bydate ); $max = max( $bydate ) ?: 1; $last = end( $dates ); ?>
+                    <div class="witen-bars" style="display: flex; align-items: flex-end; gap: 4px; height: 180px; padding: 10px 0;">
+                        <?php foreach ( $bydate as $date => $count ) : $height = round( ( $count / $max ) * 160 ); $label = ( $date === $last || $count === $max ) ? '<small>' . number_format_i18n( $count ) . '</small>' : ''; $active = $date === $last ? ' witen-bar-active' : ''; ?>
+                            <div style="flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; min-width: 0;" title="<?php echo esc_attr( "$date: " . number_format_i18n( $count ) . ' blocks' ); ?>">
+                                <div style="margin-bottom: 2px; font-size: 10px; color: #646970;"><?php echo wp_kses_post( $label ); ?></div>
+                                <div class="witen-bar<?php echo esc_attr( $active ); ?>" style="height: <?php echo esc_attr( (string) max( $height, 4 ) ); ?>px; width: 100%; max-width: 40px; border-radius: 3px 3px 0 0; transition: height 0.3s;"></div>
+                                <div style="margin-top: 4px; font-size: 9px; color: #aaa; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;"><?php echo esc_html( substr( $date, 5 ) ); ?></div>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
+
+            <div class="witen-card" id="witen-recent-blocks">
+                <h2>Recent WordPress-Layer Blocks</h2>
+                <?php $recent = array_slice( $core->get_recent_blocks(), 0, 20 ); ?>
+                <?php if ( empty( $recent ) ) : ?>
+                    <p style="color: #646970;">No blocks served yet.</p>
+                <?php else : ?>
+                    <table class="witen-table" style="font-size: 13px;"><thead><tr><th>Time</th><th>IP</th><th>Source</th><th>Reason</th><th>URL</th></tr></thead><tbody>
+                    <?php foreach ( $recent as $entry ) : ?>
+                        <tr><td><?php echo esc_html( human_time_diff( $entry['timestamp'], $now ) ); ?> ago</td><td class="ip"><?php echo esc_html( $entry['ip'] ); ?></td><td><?php echo esc_html( $entry['source'] ?? Witen_Core::block_source_label( (string) ( $entry['reason'] ?? '' ) ) ); ?></td><td><?php echo esc_html( $entry['reason'] ); ?></td><td style="max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><?php echo esc_html( ( $entry['method'] ?? 'GET' ) . ' ' . ( $entry['uri'] ?? $entry['url'] ?? '/' ) ); ?></td></tr>
+                    <?php endforeach; ?>
+                    </tbody></table>
+                <?php endif; ?>
+            </div>
+
+            <div class="witen-card" id="witen-recent-events">
+                <h2>Recent Events Recorded</h2>
+                <p class="description" style="margin-bottom: 10px;">The local event total and recent list record detections before delivery. They include events that may be queued, dropped, or kept local before enrollment; they do not confirm collector receipt.</p>
+                <?php $events = array_slice( $core->get_recent_events(), 0, 20 ); ?>
+                <?php if ( empty( $events ) ) : ?>
+                    <p style="color: #646970;">No events recorded yet.</p>
+                <?php else : ?>
+                    <table class="witen-table" style="font-size: 13px;"><thead><tr><th>Time</th><th>Category</th><th>IP</th><th>Request</th><th>Username</th></tr></thead><tbody>
+                    <?php foreach ( $events as $entry ) : ?>
+                        <?php
+                        $request = trim( ( $entry['request_method'] ?? '' ) . ' ' . ( $entry['request_uri'] ?? '' ) );
+                        if ( $request !== '' && (int) ( $entry['status_code'] ?? 0 ) > 0 ) {
+                            $request .= ' → ' . (int) $entry['status_code'];
+                        }
+                        ?>
+                        <tr><td><?php echo esc_html( human_time_diff( $entry['timestamp'], $now ) ); ?> ago</td><td><span class="witen-tag"><?php echo esc_html( $entry['category'] ); ?></span></td><td class="ip"><?php echo esc_html( $entry['ip'] ); ?></td><td style="max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="<?php echo esc_attr( $request ); ?>"><?php echo $request !== '' ? esc_html( $request ) : '&mdash;'; ?></td><td><?php echo esc_html( $entry['username'] ?? '-' ); ?></td></tr>
+                    <?php endforeach; ?>
+                    </tbody></table>
+                <?php endif; ?>
+            </div>
+
+            <div class="witen-card">
+                <h2>IP Reputation Lookup</h2>
+                <p class="description">On an enrolled site, this sends the entered IP address to Witen for network information. Local blocklist status is also shown.</p>
+                <?php // phpcs:disable WordPress.Security.NonceVerification.Recommended -- read-only lookup does not mutate state. ?>
+                <form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" style="display: flex; gap: 10px; align-items: flex-end; margin-top: 10px;">
+                    <?php wp_nonce_field( 'witen_lookup_ip', '_witen_lookup_nonce', false ); ?>
+                    <input type="hidden" name="page" value="<?php echo esc_attr( self::MENU_SLUG ); ?>">
+                    <div><input type="text" name="witen_lookup_ip" value="<?php echo esc_attr( isset( $_GET['witen_lookup_ip'] ) ? sanitize_text_field( wp_unslash( $_GET['witen_lookup_ip'] ) ) : '' ); ?>" placeholder="IP address to look up" pattern="[0-9a-fA-F:.\/]+" style="width: 300px;"></div>
+                    <button type="submit" class="button button-primary">Look Up IP</button>
+                </form>
+                <?php $lookup_ip = isset( $_GET['witen_lookup_ip'] ) ? sanitize_text_field( wp_unslash( $_GET['witen_lookup_ip'] ) ) : ''; if ( $lookup_ip !== '' && filter_var( $lookup_ip, FILTER_VALIDATE_IP ) ) : $asn_data = $this->fetch_asn_data( $core, $lookup_ip ); ?>
+                <?php // phpcs:enable WordPress.Security.NonceVerification.Recommended ?>
+                <div style="margin-top: 16px; padding: 12px; background: #f9fafb; border-radius: 4px;">
+                    <h3 style="margin-top: 0;">Results for <code><?php echo esc_html( $lookup_ip ); ?></code></h3>
+                    <?php if ( $asn_data ) : ?>
+                        <table class="witen-table" style="font-size: 13px;"><tbody>
+                            <?php if ( isset( $asn_data['asn'] ) ) : ?><tr><td style="width: 120px;"><strong>ASN</strong></td><td><?php echo esc_html( $asn_data['asn'] ); ?></td></tr><?php endif; ?>
+                            <?php if ( isset( $asn_data['asn_org'] ) ) : ?><tr><td><strong>Organization</strong></td><td><?php echo esc_html( $asn_data['asn_org'] ); ?></td></tr><?php endif; ?>
+                            <?php if ( isset( $asn_data['country'] ) ) : ?><tr><td><strong>Country</strong></td><td><?php echo esc_html( $asn_data['country'] ); ?></td></tr><?php endif; ?>
+                            <tr><td><strong>On Blocklist</strong></td><td><?php echo isset( $core->get_bad_ips()[ $lookup_ip ] ) ? '<span class="witen-badge">Yes — listed</span>' : '<span class="witen-badge">No</span>'; ?></td></tr>
+                            <tr><td><strong>Allowlisted</strong></td><td><?php echo isset( $core->get_allowlist()[ $lookup_ip ] ) ? '<span class="witen-badge witen-badge-safe">Yes</span>' : '<span class="witen-badge">No</span>'; ?></td></tr>
+                        </tbody></table>
+                    <?php else : ?><p style="color: #646970;">No ASN data available for this IP.</p><?php endif; ?>
+                </div>
+                <?php elseif ( $lookup_ip !== '' && ! filter_var( $lookup_ip, FILTER_VALIDATE_IP ) ) : ?><p style="color: #d63638; margin-top: 10px;">Invalid IP address.</p><?php endif; ?>
+            </div>
+        </div>
+        <?php
+    }
+
+    // ----------------------------------------------------------------
+    // Form handlers
+    // ----------------------------------------------------------------
+    // Form handlers
+    // ----------------------------------------------------------------
+
+    public function handle_block_ip() {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_block_ip', '_witen_nonce' );
+
+		$ip   = isset( $_POST['ip'] ) ? sanitize_text_field( wp_unslash( $_POST['ip'] ) ) : '';
+		$core = Witen_Core::get_instance();
+        set_transient( 'witen_admin_notice', ( new Witen_Admin_Actions() )->block_ip( $core, $ip ), 30 );
+
+        wp_safe_redirect( wp_get_referer() ?: admin_url( 'admin.php?page=' . self::MENU_SLUG . '-blocked' ) );
+        exit;
+    }
+
+    public function handle_unblock_ip() {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        $ip = isset( $_GET['ip'] ) ? sanitize_text_field( wp_unslash( $_GET['ip'] ) ) : '';
+        check_admin_referer( 'witen_unblock_ip_' . $ip, '_witen_nonce' );
+
+        set_transient( 'witen_admin_notice', ( new Witen_Admin_Actions() )->unblock_ip( Witen_Core::get_instance(), $ip ), 30 );
+
+        $redirect = self::validate_redirect_url( isset( $_GET['redirect'] ) ? sanitize_text_field( wp_unslash( $_GET['redirect'] ) ) : '', admin_url( 'admin.php?page=' . self::MENU_SLUG . '-blocked' ) );
+        wp_safe_redirect( $redirect );
+        exit;
+    }
+
+    public function handle_allowlist_ip() {
+        // Handle both GET (from blocked IPs page link) and POST (from form)
+        $request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : 'GET';
+        if ( $request_method === 'POST' ) {
+            if ( ! current_user_can( self::CAPABILITY ) ) {
+                wp_die( 'Unauthorized.' );
+            }
+
+            $ip = isset( $_POST['ip'] ) ? sanitize_text_field( wp_unslash( $_POST['ip'] ) ) : '';
+			$label = isset( $_POST['label'] ) ? sanitize_text_field( wp_unslash( $_POST['label'] ) ) : '';
+
+            // Static nonce for the "Add to Allowlist" form where the IP
+            // comes from user input (not known at form-generation time).
+            check_admin_referer( 'witen_allowlist_ip', '_witen_nonce' );
+        } else {
+            if ( ! current_user_can( self::CAPABILITY ) ) {
+                wp_die( 'Unauthorized.' );
+            }
+            $ip = isset( $_GET['ip'] ) ? sanitize_text_field( wp_unslash( $_GET['ip'] ) ) : '';
+			$label = 'Blocklist exception';
+            check_admin_referer( 'witen_allowlist_ip_' . $ip, '_witen_nonce' );
+        }
+
+        set_transient( 'witen_admin_notice', ( new Witen_Admin_Actions() )->allowlist_ip( Witen_Core::get_instance(), $ip, $label ), 30 );
+
+        $redirect = self::validate_redirect_url( isset( $_GET['redirect'] ) ? sanitize_text_field( wp_unslash( $_GET['redirect'] ) ) : '', admin_url( 'admin.php?page=' . self::MENU_SLUG . '-allowlist' ) );
+        wp_safe_redirect( $redirect );
+        exit;
+    }
+
+    public function handle_unallowlist_ip() {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        $ip = isset( $_GET['ip'] ) ? sanitize_text_field( wp_unslash( $_GET['ip'] ) ) : '';
+        check_admin_referer( 'witen_unallowlist_ip_' . $ip, '_witen_nonce' );
+
+        set_transient( 'witen_admin_notice', ( new Witen_Admin_Actions() )->unallowlist_ip( Witen_Core::get_instance(), $ip ), 30 );
+
+        $redirect = self::validate_redirect_url( isset( $_GET['redirect'] ) ? sanitize_text_field( wp_unslash( $_GET['redirect'] ) ) : '', admin_url( 'admin.php?page=' . self::MENU_SLUG . '-allowlist' ) );
+        wp_safe_redirect( $redirect );
+        exit;
+    }
+
+    public function handle_bulk_action() {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_bulk_action', '_witen_nonce' );
+
+        $action  = isset( $_POST['bulk_action'] ) ? sanitize_text_field( wp_unslash( $_POST['bulk_action'] ) ) : '';
+        $context = isset( $_POST['context'] ) ? sanitize_text_field( wp_unslash( $_POST['context'] ) ) : 'blocked';
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- normalized here and each element is sanitized immediately below.
+        $ips_raw = isset( $_POST['ips'] ) && is_array( $_POST['ips'] ) ? wp_unslash( $_POST['ips'] ) : [];
+        $ips     = array_map( 'sanitize_text_field', $ips_raw );
+        $core    = Witen_Core::get_instance();
+
+        set_transient( 'witen_admin_notice', ( new Witen_Admin_Actions() )->bulk( $core, $action, $context, $ips ), 30 );
+
+        wp_safe_redirect( wp_get_referer() );
+        exit;
+    }
+
+    public function handle_save_settings() {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_save_settings', '_witen_nonce' );
+
+        $is_dev = defined( 'WITEN_DEV_MODE' ) && WITEN_DEV_MODE;
+
+        // Enrollment remains available when connection overrides are disabled.
+        if ( ! $is_dev ) {
+            $token = isset( $_POST['enrollment_token'] ) && is_string( $_POST['enrollment_token'] )
+                ? wp_unslash( $_POST['enrollment_token'] ) : ''; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Strict token validation follows.
+            $notice = $token !== ''
+                ? ( new Witen_Admin_Actions() )->save_enrollment_token( $token )
+                : [ 'error', 'Connection settings cannot be changed in production mode.' ];
+            set_transient( 'witen_admin_notice', $notice, 30 );
+            wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ) );
+            exit;
+        }
+        $input = [];
+        foreach ( [ 'enrollment_token', 'api_key', 'socket_path', 'site_id', 'sync_interval', 'login_window_sec', 'login_max_failures', 'login_ban_sec', 'asn_enabled' ] as $field ) {
+            if ( ! isset( $_POST[ $field ] ) ) {
+                continue;
+            }
+            if ( ! is_string( $_POST[ $field ] ) ) {
+                set_transient( 'witen_admin_notice', [ 'error', 'Settings must contain single text values.' ], 30 );
+                wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ) );
+                exit;
+            }
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Allowlisted fields are validated below before any mutation.
+            $input[ $field ] = wp_unslash( $_POST[ $field ] );
+        }
+        $notice = ( new Witen_Admin_Actions() )->save_settings(
+            $input,
+            fn ( string $collector, string $key ) => $this->validate_api_key( $collector, $key )
+        );
+        if ( $notice !== null ) {
+            set_transient( 'witen_admin_notice', $notice, 30 );
+        }
+
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ) );
+        exit;
+    }
+
+    private function validate_api_key( $collector_url, $api_key ) {
+        $url = rtrim( $collector_url, '/' ) . '/api/v1/features';
+        $response = wp_remote_get( $url, [
+            'timeout' => 10,
+            'headers' => [
+                'Authorization' => 'Bearer ' . $api_key,
+                'Accept'        => 'application/json',
+            ],
+        ] );
+
+        if ( is_wp_error( $response ) || wp_remote_retrieve_response_code( $response ) !== 200 ) {
+            return null;
+        }
+
+        $body = wp_remote_retrieve_body( $response );
+        $data = json_decode( $body, true );
+        return is_array( $data ) ? $data : null;
+    }
+
+    // ----------------------------------------------------------------
+    // Notice helper
+    // ----------------------------------------------------------------
+
+    private function render_notice() {
+        $notice = get_transient( 'witen_admin_notice' );
+        if ( ! $notice ) {
+            return;
+        }
+        delete_transient( 'witen_admin_notice' );
+
+        $type    = $notice[0] === 'success' ? 'success' : 'error';
+        $message = wp_kses( $notice[1] ?? '', [ 'strong' => [] ] );
+        echo '<div class="witen-notice witen-notice-' . esc_attr( $type ) . '">' . wp_kses( $message, [ 'strong' => [] ] ) . '</div>';
+    }
+
+    /**
+     * Validate a user-supplied redirect URL. Only allows same-site admin paths.
+     *
+     * @param string $redirect Raw redirect value from $_GET.
+     * @param string $default  Fallback URL if redirect is empty or invalid.
+     * @return string Sanitized redirect URL.
+     */
+    private static function validate_redirect_url( string $redirect, string $default ): string {
+        $redirect = sanitize_text_field( $redirect );
+        if ( $redirect === '' ) {
+            return $default;
+        }
+        if ( function_exists( 'wp_validate_redirect' ) ) {
+            $valid = wp_validate_redirect( $redirect );
+            if ( $valid !== '' ) {
+                return $valid;
+            }
+        }
+        return $default;
+    }
+
+    /**
+     * Resolve a login window config value: admin option override takes
+     * precedence over wp-config constant, which takes precedence over default.
+     */
+    private function get_login_window_option( $constant_name, $option_suffix, $default ) {
+        $override = get_option( 'witen_' . $option_suffix . '_override', null );
+        if ( $override !== null && $override !== '' ) {
+            return (int) $override;
+        }
+        $full_constant = 'WITEN_' . $constant_name;
+        if ( defined( $full_constant ) ) {
+            return (int) constant( $full_constant );
+        }
+        return $default;
+    }
+
+    /**
+     * Fetch ASN data for an IP from the collector.
+     *
+     * @param Witen_Core $core
+     * @param string     $ip
+     * @return array|null
+     */
+    private function fetch_asn_data( $core, string $ip ): ?array {
+        $collector_url = $core->get_collector_url();
+        $nonce = isset( $_GET['_witen_lookup_nonce'] ) && is_string( $_GET['_witen_lookup_nonce'] )
+            ? sanitize_text_field( wp_unslash( $_GET['_witen_lookup_nonce'] ) ) : '';
+        if ( empty( $collector_url ) || $core->get_api_key() === '' || $core->is_using_socket()
+            || ! current_user_can( self::CAPABILITY ) || $nonce === ''
+            || ! wp_verify_nonce( $nonce, 'witen_lookup_ip' )
+            || filter_var( $ip, FILTER_VALIDATE_IP ) === false ) {
+            return null;
+        }
+
+        $url = $collector_url . '/api/v1/asn/' . urlencode( $ip );
+        $resp = wp_remote_get( $url, [
+            'timeout' => 5,
+            'redirection' => 0,
+            'headers' => [
+                'Authorization' => 'Bearer ' . $core->get_api_key(),
+            ],
+            'limit_response_size' => 65536,
+        ] );
+
+        if ( is_wp_error( $resp ) || wp_remote_retrieve_response_code( $resp ) !== 200 ) {
+            return null;
+        }
+
+        $body = wp_remote_retrieve_body( $resp );
+        if ( $body === '' ) {
+            return null;
+        }
+
+        $decoded = json_decode( $body, true );
+        return is_array( $decoded ) ? $decoded : null;
+    }
+
+    // ----------------------------------------------------------------
+    // Bots page
+    // ----------------------------------------------------------------
+
+    public function render_bots() {
+        if ( ! class_exists( 'Witen_Bots' ) ) {
+            echo '<div class="wrap"><p>Bot management requires Witen Core to be active.</p></div>';
+            return;
+        }
+
+        $categories = Witen_Bots::get_categories();
+        $allowed    = Witen_Bots::get_allowed_bots();
+        $blocked    = Witen_Bots::get_blocked_bots();
+        $catalog    = Witen_Bots::get_catalog_metadata();
+        $core       = Witen_Core::get_instance();
+        ?>
+        <div class="wrap witen-wrap">
+            <h1>Known Bots</h1>
+            <p class="description">Control which verified bots this WordPress installation allows or blocks.
+                <?php echo $core->is_using_socket() ? 'The Warden socket carries events and host intelligence; your choices on this page control WordPress-layer bot enforcement.' : 'Ranges are refreshed from the Witen collector rather than bundled with the plugin.'; ?>
+                Bot ranges are system policy and do not appear in your user-managed IP allowlist.
+                Toggle a bot to override its default behavior. Changes take effect immediately.</p>
+            <?php if ( empty( $catalog['dataset_version'] ) && $core->is_using_socket() ) : ?>
+                <div class="notice notice-info inline"><p>Using the verified-bot identities included with this plugin. Every allow or block choice below is controlled here and takes effect in WordPress immediately.</p></div>
+            <?php elseif ( empty( $catalog['dataset_version'] ) ) : ?>
+                <div class="notice notice-warning inline"><p>Bot intelligence is not available yet. Witen will try again automatically.</p></div>
+            <?php else : ?>
+                <p><strong>Catalog:</strong> <code><?php echo esc_html( substr( $catalog['dataset_version'], 0, 12 ) ); ?></code>
+                    · <?php echo count( Witen_Bots::get_all_bots() ); ?> identities
+                    · last checked <?php echo esc_html( human_time_diff( (int) $catalog['last_fetch'], time() ) ); ?> ago</p>
+            <?php endif; ?>
+            <?php $this->render_notice(); ?>
+
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                <?php wp_nonce_field( 'witen_save_bots', '_witen_nonce' ); ?>
+                <input type="hidden" name="action" value="witen_save_bots">
+
+                <?php foreach ( $categories as $cat_key => $cat ) : ?>
+                <div class="witen-card">
+                    <h2><?php echo esc_html( $cat['label'] ); ?></h2>
+                    <p class="description"><?php echo esc_html( $cat['description'] ); ?></p>
+
+                    <div style="text-align: right; margin-bottom: 10px;">
+                        <button type="button" class="button button-small witen-cat-toggle"
+                                data-cat="<?php echo esc_attr( $cat_key ); ?>"
+                                data-state="allowed">Allow All</button>
+                        <button type="button" class="button button-small witen-cat-toggle"
+                                data-cat="<?php echo esc_attr( $cat_key ); ?>"
+                                data-state="blocked">Block All</button>
+                    </div>
+
+                    <table class="witen-table">
+                        <thead>
+                            <tr>
+                                <th>Bot</th>
+                                <th style="width: 100px;">Status</th>
+                                <th>Description</th>
+                                <th style="width: 80px;">IP Auth</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ( $cat['bots'] as $bot_name ) : ?>
+                            <?php
+                            $all_bots = Witen_Bots::get_all_bots();
+                            $info     = $all_bots[ $bot_name ] ?? null;
+                            if ( ! $info ) continue;
+
+							$current = 'allowed';
+							if ( in_array( $bot_name, $blocked, true ) ) {
+                                $current = 'blocked';
+                            }
+
+                            $auth_label = $info['authoritative'] ? 'Yes' : 'Prefilter';
+                            $auth_class = $info['authoritative'] ? 'witen-badge witen-badge-safe' : 'witen-badge';
+                            ?>
+                            <tr class="bot-row" data-cat="<?php echo esc_attr( $cat_key ); ?>">
+                                <td>
+                                    <strong><?php echo esc_html( $bot_name ); ?></strong>
+                                    <?php if ( ! empty( $info['website'] ) ) : ?>
+                                        <br><small><a href="<?php echo esc_url( $info['website'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( wp_parse_url( $info['website'], PHP_URL_HOST ) ); ?></a></small>
+                                    <?php endif; ?>
+                                </td>
+                                <td>
+                                    <select name="bot_state[<?php echo esc_attr( $bot_name ); ?>]"
+                                            class="bot-state-select" data-cat="<?php echo esc_attr( $cat_key ); ?>">
+                                        <option value="allowed" <?php selected( $current, 'allowed' ); ?>>Allowed</option>
+                                        <option value="blocked" <?php selected( $current, 'blocked' ); ?>>Blocked</option>
+                                    </select>
+                                </td>
+                                <td style="font-size: 13px; color: #555;">
+                                    <?php echo esc_html( $info['description'] ); ?>
+                                    <br><small>IPv4: <?php echo esc_html( (string) count( $info['ipv4'] ) ); ?> blocks,
+                                    IPv6: <?php echo esc_html( (string) count( $info['ipv6'] ) ); ?> blocks</small>
+                                </td>
+                                <td><span class="<?php echo esc_attr( $auth_class ); ?>"><?php echo esc_html( $auth_label ); ?></span></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <?php endforeach; ?>
+
+                <p class="submit">
+                    <button type="submit" class="button button-primary">Save Bot Settings</button>
+                </p>
+            </form>
+        </div>
+        <?php
+    }
+
+    // ----------------------------------------------------------------
+    // Settings
+    // ----------------------------------------------------------------
+
+    public function render_settings() {
+        $dev_mode      = defined( 'WITEN_DEV_MODE' ) && WITEN_DEV_MODE;
+        $core          = Witen_Core::get_instance();
+        $collector_url = defined( 'WITEN_COLLECTOR_URL' ) ? WITEN_COLLECTOR_URL : Witen_Core::DEFAULT_COLLECTOR_URL;
+        $enrollment_token = defined( 'WITEN_ENROLLMENT_TOKEN' ) ? WITEN_ENROLLMENT_TOKEN : '';
+        $sensor_credential = defined( 'WITEN_SENSOR_CREDENTIAL' ) ? WITEN_SENSOR_CREDENTIAL : '';
+        $stored_sensor_credential = (string) get_option( Witen_Sensor_Enrollment::CREDENTIAL_OPTION, '' );
+        $socket_path   = defined( 'WITEN_SOCKET_PATH' ) ? WITEN_SOCKET_PATH : Witen_Core::DEFAULT_SOCKET_PATH;
+        $site_id       = $core->get_site_id();
+        $sync_interval = defined( 'WITEN_SYNC_INTERVAL' ) ? (int) WITEN_SYNC_INTERVAL : 300;
+        $asn_enabled   = (bool) get_option( 'witen_asn_enabled', false );
+        $login_window_sec   = $this->get_login_window_option( 'LOGIN_WINDOW_SEC', 'login_window_sec', 300 );
+        $login_max_failures = $this->get_login_window_option( 'LOGIN_MAX_FAILURES', 'login_max_failures', 5 );
+        $login_ban_sec      = $this->get_login_window_option( 'LOGIN_BAN_SEC', 'login_ban_sec', 3600 );
+        $features_cache     = get_transient( Witen_Core::OPTION_PREFIX . 'features' );
+        if ( ! is_array( $features_cache ) ) {
+            $features_cache = get_option( 'witen_features_cache', null );
+        }
+        $queue_health       = $core->get_event_queue_health();
+		$receipt_queue_health = $core->get_receipt_queue_health();
+        ?>
+        <div class="wrap witen-wrap">
+            <h1>Witen Settings <span class="witen-badge" style="vertical-align: middle;">Version <?php echo esc_html( Witen_Core::PLUGIN_VERSION ); ?></span></h1>
+            <?php $this->render_notice(); ?>
+
+            <div class="witen-card">
+                <h2>Connection<?php if ( $dev_mode ) : ?> <span class="witen-badge witen-badge-danger" style="margin-left:8px;">DEV MODE</span><?php endif; ?></h2>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <?php wp_nonce_field( 'witen_save_settings', '_witen_nonce' ); ?>
+                    <input type="hidden" name="action" value="witen_save_settings">
+                    <table class="form-table">
+                        <tr><th scope="row">Collector URL</th><td><code><?php echo esc_html( $collector_url ); ?></code><p class="description">Fixed by Witen. Managed deployments may override it only with <code>WITEN_COLLECTOR_URL</code> in <code>wp-config.php</code>.</p></td></tr>
+                        <tr><th scope="row"><label for="witen_enrollment_token">Enrollment Token</label></th><td><?php $is_enrolled = $sensor_credential !== '' || get_option( Witen_Sensor_Enrollment::CREDENTIAL_OPTION, '' ) !== ''; $is_connecting = ! $is_enrolled && trim( (string) get_option( Witen_Sensor_Enrollment::TOKEN_OPTION, '' ) ) !== ''; ?><input type="password" id="witen_enrollment_token" name="enrollment_token" value="" placeholder="<?php echo esc_attr( $core->is_using_socket() ? 'Provided by Warden socket' : ( $is_enrolled ? 'Installation enrolled' : ( $is_connecting ? 'Connection in progress' : 'wte-...' ) ) ); ?>" style="width: 400px;" <?php disabled( $is_enrolled || $is_connecting || $core->is_using_socket() ); ?>><p class="description"><?php echo $core->is_using_socket() ? 'Warden connects this site to Witen. All WordPress security options remain controlled in this dashboard.' : ( $is_enrolled ? 'This site is connected. You can replace its access from the Witen dashboard if needed.' : ( $is_connecting ? 'Connection in progress. Witen will finish connecting this site in the background.' : 'Create a one-time setup token on the Witen dashboard and paste it here. Connecting enables security-event sharing, including IP addresses, request metadata, and login outcomes.' ) ); ?></p></td></tr>
+                    <tr><th scope="row"><?php esc_html_e( 'Local Warden connection', 'witen-blocker' ); ?></th><td><p class="description"><?php esc_html_e( 'To use Warden on this server, explicitly set WITEN_SOCKET_PATH in wp-config.php. This permits sharing security events, including IP addresses, request metadata, and login outcomes, with Warden. Its configuration controls onward delivery to Witen. A detected socket alone does not enable sharing.', 'witen-blocker' ); ?></p></td></tr>
+                    <tr><th scope="row">Service information</th><td><p class="description">Before connecting, read the <a href="https://witenlabs.com/terms" target="_blank" rel="noopener noreferrer">Terms of service</a> and <a href="https://witenlabs.com/privacy" target="_blank" rel="noopener noreferrer">Privacy policy</a>. Local controls remain available without an account.</p></td></tr>
+                    </table>
+
+                    <?php if ( $features_cache ) : ?>
+                    <div class="witen-card" style="margin: 12px 0; background: #f0f6fc; border-color: #72aee6;">
+                        <p style="margin: 0;"><strong>Tier:</strong> <?php echo esc_html( $features_cache['tier'] ?? 'unknown' ); ?></p>
+                        <?php if ( isset( $features_cache['features'] ) ) : ?>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px 16px; margin-top: 8px;">
+                        <?php foreach ( $features_cache['features'] as $feat => $enabled ) : ?>
+                            <span style="font-size: 13px;"><?php echo esc_html( $enabled ? __( 'Enabled:', 'witen-blocker' ) : __( 'Unavailable:', 'witen-blocker' ) ); ?> <?php echo esc_html( ucwords( str_replace( '_', ' ', $feat ) ) ); ?></span>
+                        <?php endforeach; ?>
+                        </div>
+                        <?php endif; ?>
+                    </div>
+                    <?php endif; ?>
+
+                    <p class="submit"><button type="submit" class="button button-primary">Save &amp; Validate</button></p>
+                </form>
+                <div class="description">
+                    Installed plugin version: <strong><?php echo esc_html( Witen_Core::PLUGIN_VERSION ); ?></strong>.
+                    Event queue: <?php echo (int) $queue_health['depth']; ?> pending,
+                    oldest <?php echo (int) $queue_health['oldest_age_sec']; ?>s,
+                    <?php echo (int) $queue_health['dropped_total']; ?> dropped.
+					Decision receipt queue: <?php echo (int) $receipt_queue_health['depth']; ?> pending,
+					<?php echo (int) $receipt_queue_health['dropped_total']; ?> dropped.
+                    <?php foreach ( [ $queue_health, $receipt_queue_health ] as $delivery_health ) : ?>
+                        <?php if ( $delivery_health['delivery_message'] !== '' ) : ?>
+                            <p role="alert"><?php echo esc_html( $delivery_health['delivery_message'] ); ?>
+                            <?php
+                            /* translators: %d: Minimum seconds until a delivery retry. */
+                            printf( esc_html__( 'Next attempt in at least %d seconds, when background maintenance runs.', 'witen-blocker' ), (int) max( 0, ( $delivery_health['delivery']['next_attempt_at'] ?? 0 ) - time() ) ); ?></p>
+                        <?php endif; ?>
+                        <?php if ( $delivery_health['quarantined'] > 0 ) : ?>
+                            <p role="alert"><?php
+                            /* translators: 1: Rejected records retained, 2: Older records removed at the storage limit. */
+                            printf( esc_html__( '%1$d rejected records retained for diagnosis; %2$d older quarantined records removed at the storage limit.', 'witen-blocker' ), (int) $delivery_health['quarantined'], (int) $delivery_health['quarantine_evicted_total'] ); ?></p>
+                        <?php endif; ?>
+                    <?php endforeach; ?>
+                    Background heartbeat: <?php $heartbeat = (int) get_option( Witen_Core::BACKGROUND_HEARTBEAT, 0 ); echo $heartbeat > 0 ? esc_html( gmdate( 'Y-m-d H:i:s', $heartbeat ) . ' UTC' ) : 'not yet recorded'; ?>.
+                </div>
+            </div>
+
+            <div class="witen-card" id="witen-advanced-settings">
+                <h2>Advanced Settings</h2>
+                <p class="description">Advanced tools can make the site unavailable when used incorrectly.</p>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <?php wp_nonce_field( 'witen_save_advanced', '_witen_nonce' ); ?>
+                    <input type="hidden" name="action" value="witen_save_advanced">
+                    <label>
+                        <input type="checkbox" name="htaccess_editor_enabled" value="1" <?php checked( (bool) get_option( 'witen_advanced_htaccess_editor', false ) ); ?>>
+                        Enable the advanced <code>.htaccess</code> viewer/editor
+                    </label>
+                    <p class="description">The editor is restricted to administrators, creates a local backup before every save, and detects concurrent changes.</p>
+					<?php $advanced_pro = $core->can_use_htaccess_backups(); ?>
+					<p><label for="witen_blocklist_profile"><strong>Distributed blocklist profile</strong></label><br>
+					<select id="witen_blocklist_profile" name="blocklist_profile">
+					<?php $selected_profile=(string)get_option('witen_blocklist_profile','wordpress'); foreach ([ 'wordpress'=>'WordPress threats', 'ssh'=>'SSH threats (Pro)', 'global'=>'Global intelligence (Pro)', 'correlated'=>'Correlated top offenders (Pro)' ] as $profile_id=>$profile_label): ?>
+						<option value="<?php echo esc_attr($profile_id); ?>" <?php selected($selected_profile,$profile_id); ?> <?php disabled($profile_id!=='wordpress'&&!$core->is_pro()); ?>><?php echo esc_html($profile_label); ?></option>
+					<?php endforeach; ?>
+					</select></p>
+					<p class="description">WordPress focuses on attacks observed against WordPress and XML-RPC. Global and correlated profiles broaden enforcement; informational network catalogs are never treated as hostile addresses.</p>
+					<p><label for="witen_blocklist_strictness"><strong>Enforcement strictness</strong></label><br>
+					<select id="witen_blocklist_strictness" name="blocklist_strictness">
+					<?php $selected_strictness=(string)get_option('witen_blocklist_strictness','balanced'); foreach ([ 'conservative'=>'Conservative — score 100+', 'balanced'=>'Balanced — score 10+', 'broad'=>'Broad — score 2+', 'aggressive'=>'Aggressive — any positive score' ] as $strictness_id=>$strictness_label): ?>
+						<option value="<?php echo esc_attr($strictness_id); ?>" <?php selected($selected_strictness,$strictness_id); ?>><?php echo esc_html($strictness_label); ?></option>
+					<?php endforeach; ?>
+					</select></p>
+					<p class="description"><strong>Score means aggregate Witen hostile-reputation evidence.</strong> Conservative installs fewer, strongest-evidence addresses. Balanced is recommended. Broad increases coverage with some additional false-positive risk. Aggressive installs every address with positive hostile evidence and has the highest false-positive risk. Correlated top offenders are already high-signal and are not widened by this setting.</p>
+					<?php $profile_status=get_option('witen_blocklist_profile_status',[]); if(is_array($profile_status)&&!empty($profile_status['version'])): ?>
+					<p class="description">Installed profile: <code><?php echo esc_html((string)$profile_status['profile']); ?></code>, strictness <code><?php echo esc_html((string)($profile_status['strictness']??'unknown')); ?></code>, version <code><?php echo esc_html(substr((string)$profile_status['version'],0,16)); ?></code>, <?php echo (int)$profile_status['count']; ?> addresses.</p>
+					<?php endif; ?>
+					<p><label for="witen_tor_exit_policy"><strong>Tor exit nodes</strong></label><br>
+					<select id="witen_tor_exit_policy" name="tor_exit_policy">
+					<?php $tor_policy=(string)get_option('witen_tor_exit_policy','allow'); foreach ([ 'allow'=>'Allow Tor exit nodes', 'block'=>'Block Tor exit nodes' ] as $policy_id=>$policy_label): ?>
+						<option value="<?php echo esc_attr($policy_id); ?>" <?php selected($tor_policy,$policy_id); ?>><?php echo esc_html($policy_label); ?></option>
+					<?php endforeach; ?>
+					</select></p>
+					<p class="description">Uses the collector-managed Tor exit-node catalog. Allowing Tor does not override hostile-reputation, login-defense, or exploit blocks.</p>
+					<label><input type="checkbox" name="deny_missing_user_agent" value="1" <?php checked((bool)get_option(Witen_Core::USER_AGENT_MISSING_OPTION,false)); ?>> Deny requests with a missing or <code>-</code> User-Agent</label>
+					<p class="description">Optional local policy. The resulting <code>user_agent_missing</code> event is retained for audit but does not contribute hostile IP reputation.</p>
+					<label><input type="checkbox" name="htaccess_offsite_backups" value="1" <?php checked((bool)get_option(Witen_Htaccess_Backups::OPTION_ENABLED,false)); ?> <?php disabled(!$advanced_pro); ?>> Upload encrypted off-site <code>.htaccess</code> backups (Pro)</label>
+					<p class="description">Enabling this service permits encrypted uploads and dashboard-requested restores of .htaccess. Witen can decrypt stored backups to return requested restores and retains the newest 10 versions. Disable this setting to stop uploads and remote restores. Local editing and local backups do not require a subscription.</p>
+					<?php if(!$advanced_pro): ?><p class="description">A Pro entitlement is required; this setting remains off.</p><?php endif; ?>
+                    <p class="submit"><button type="submit" class="button">Save Advanced Settings</button></p>
+                </form>
+            </div>
+
+            <?php if ( $dev_mode ) : ?>
+            <div class="witen-card" style="margin-top: 16px;">
+                <h2>Advanced <span class="witen-badge witen-badge-danger" style="margin-left:8px;">DEV MODE</span></h2>
+                <p class="description">Dev mode is active. Settings saved here take precedence over <code>wp-config.php</code> constants.</p>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <?php wp_nonce_field( 'witen_save_settings', '_witen_nonce' ); ?>
+                    <input type="hidden" name="action" value="witen_save_settings">
+                    <table class="form-table">
+                        <tr><th scope="row"><label for="witen_socket_path">Socket Path</label></th><td><input type="text" id="witen_socket_path" name="socket_path" value="<?php echo esc_attr( get_option( 'witen_socket_path_override', $socket_path ) ); ?>" placeholder="<?php echo esc_attr( $socket_path ); ?>" style="width: 400px;"><p class="description">Default: <code><?php echo esc_html( Witen_Core::DEFAULT_SOCKET_PATH ); ?></code>.</p></td></tr>
+                        <tr><th scope="row"><label for="witen_site_id">Site ID</label></th><td><input type="text" id="witen_site_id" name="site_id" value="<?php echo esc_attr( get_option( 'witen_site_id_override', $site_id ) ); ?>" placeholder="<?php echo esc_attr( $site_id ); ?>" style="width: 400px;"><p class="description">Defaults to hostname.</p></td></tr>
+                        <tr><th scope="row"><label for="witen_sync_interval">Sync Interval (s)</label></th><td><input type="number" id="witen_sync_interval" name="sync_interval" value="<?php echo esc_attr( get_option( 'witen_sync_interval_override', $sync_interval ) ); ?>" placeholder="<?php echo esc_attr( (string) $sync_interval ); ?>" min="30" style="width: 120px;"></td></tr>
+                        <tr><th scope="row"><label for="witen_asn_enabled">Fake Crawler Detection</label></th><td><label><input type="checkbox" name="asn_enabled" value="1" <?php checked( $asn_enabled ); ?>> Enable ASN-based fake crawler detection.</label></td></tr>
+                    </table>
+                    <h3 style="margin-top: 24px;">Local Enforcement</h3>
+                    <table class="form-table">
+                        <tr><th scope="row"><label for="witen_login_window_sec">Window Duration (s)</label></th><td><input type="number" id="witen_login_window_sec" name="login_window_sec" value="<?php echo esc_attr( $login_window_sec ); ?>" min="0" max="86400" style="width: 120px;"></td></tr>
+                        <tr><th scope="row"><label for="witen_login_max_failures">Max Failures</label></th><td><input type="number" id="witen_login_max_failures" name="login_max_failures" value="<?php echo esc_attr( $login_max_failures ); ?>" min="1" max="100" style="width: 80px;"></td></tr>
+                        <tr><th scope="row"><label for="witen_login_ban_sec">Ban Duration (s)</label></th><td><input type="number" id="witen_login_ban_sec" name="login_ban_sec" value="<?php echo esc_attr( $login_ban_sec ); ?>" min="0" max="864000" style="width: 120px;"></td></tr>
+                    </table>
+                    <p class="submit"><button type="submit" class="button button-primary">Save Settings</button></p>
+                </form>
+            </div>
+            <?php endif; ?>
+
+            <div class="witen-card">
+                <h2>Runtime Configuration</h2>
+                <p>Effective values and their sources. Constants are optional overrides for managed environments such as WP Engine and Pantheon.</p>
+                <table class="witen-table" style="margin-top: 10px;"><thead><tr><th>Setting</th><th>Effective Value</th><th>Source</th><th>Description</th></tr></thead><tbody>
+                    <tr><td><code>WITEN_COLLECTOR_URL</code></td><td><?php echo $collector_url ? esc_html( $collector_url ) : '<em>not configured</em>'; ?></td><td><?php echo defined( 'WITEN_COLLECTOR_URL' ) ? 'wp-config.php' : 'secure default'; ?></td><td>Collector API URL</td></tr>
+                    <tr><td><code>WITEN_ENROLLMENT_TOKEN</code></td><td><?php echo $enrollment_token ? '<em>present</em>' : '<em>consumed or absent</em>'; ?></td><td><?php echo defined( 'WITEN_ENROLLMENT_TOKEN' ) ? 'wp-config.php' : 'WordPress'; ?></td><td>One-time installation enrollment token</td></tr>
+                    <tr><td><code>WITEN_SENSOR_CREDENTIAL</code></td><td><?php echo ( $sensor_credential !== '' || $stored_sensor_credential !== '' ) ? '<span class="witen-badge witen-badge-safe">enrolled</span>' : '<em>not enrolled</em>'; ?></td><td><?php echo $sensor_credential !== '' ? 'wp-config.php' : ( $stored_sensor_credential !== '' ? 'protected WordPress option' : '-' ); ?></td><td>Per-installation credential; secret value is never displayed</td></tr>
+                    <tr><td><code>WITEN_SOCKET_PATH</code></td><td><?php echo esc_html( $socket_path ); ?></td><td><?php echo defined( 'WITEN_SOCKET_PATH' ) ? 'wp-config.php' : 'default'; ?></td><td>Warden socket path</td></tr>
+                    <tr><td><code>WITEN_SITE_ID</code></td><td><?php echo esc_html( $site_id ); ?></td><td><?php echo defined( 'WITEN_SITE_ID' ) ? 'wp-config.php' : 'generated installation identity'; ?></td><td>Collector asset identity</td></tr>
+                    <tr><td><code>WITEN_SYNC_INTERVAL</code></td><td><?php echo (int) $sync_interval; ?>s</td><td>Blocklist sync interval</td></tr>
+                    <tr><td><code>WITEN_LOGIN_WINDOW_SEC</code></td><td><?php echo esc_html( $login_window_sec ); ?>s</td><td>Login failure window</td></tr>
+                    <tr><td><code>WITEN_LOGIN_MAX_FAILURES</code></td><td><?php echo esc_html( $login_max_failures ); ?></td><td>Failures before ban</td></tr>
+                    <tr><td><code>WITEN_LOGIN_BAN_SEC</code></td><td><?php echo esc_html( $login_ban_sec ); ?>s</td><td>Ban duration</td></tr>
+                    <tr><td><code>WITEN_SEND_MALWARE_SAMPLES</code></td><td><?php echo ( defined( 'WITEN_SEND_MALWARE_SAMPLES' ) && WITEN_SEND_MALWARE_SAMPLES === true ) ? '<span class="witen-badge witen-badge-safe">enabled</span>' : '<em>not set</em>'; ?></td><td>Explicitly permit uploads of up to 32 KiB from high-confidence files</td></tr>
+                    <tr><td><code>WITEN_DEV_MODE</code></td><td><?php echo $dev_mode ? '<span class="witen-badge witen-badge-danger">active</span>' : '<em>not set</em>'; ?></td><td>Enable dev mode overrides</td></tr>
+                </tbody></table>
+            </div>
+        </div>
+        <?php
+    }
+
+    // ----------------------------------------------------------------
+    // Blocked IPs
+    // ----------------------------------------------------------------
+
+    public function render_blocked_ips() {
+        $core = Witen_Core::get_instance();
+        $ips  = $core->get_blocked_ip_entries();
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- search is read-only.
+		$search = isset( $_GET['s'] ) ? substr( sanitize_text_field( wp_unslash( $_GET['s'] ) ), 0, 64 ) : '';
+		if ( $search !== '' ) {
+			$ips = array_filter( $ips, static function ( array $entry, string $ip ) use ( $search ): bool {
+				return stripos( $ip, $search ) !== false || stripos( implode( ' ', $entry['sources'] ), $search ) !== false;
+			}, ARRAY_FILTER_USE_BOTH );
+		}
+        uasort( $ips, static function ( array $left, array $right ): int {
+            return $right['timestamp'] <=> $left['timestamp'];
+        } );
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- pagination is read-only.
+        $page     = isset( $_GET['paged'] ) ? max( 1, (int) sanitize_text_field( wp_unslash( $_GET['paged'] ) ) ) : 1;
+        $per_page = 50;
+        $total    = count( $ips );
+        $offset   = ( $page - 1 ) * $per_page;
+        $items    = array_slice( $ips, $offset, $per_page, true );
+        $pages    = ceil( $total / $per_page );
+        $sync_status = get_option( Witen_Core::BLOCKLIST_SYNC_STATUS_OPTION, [] );
+        ?>
+        <div class="wrap witen-wrap"><h1>IP Blocklist</h1><?php $this->render_notice(); ?>
+            <div class="witen-card"><h2>Manual Block</h2>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: flex; gap: 10px; align-items: flex-end;">
+                    <?php wp_nonce_field( 'witen_block_ip', '_witen_nonce' ); ?><input type="hidden" name="action" value="witen_block_ip">
+                    <div><input type="text" name="ip" placeholder="IP address" required pattern="[0-9a-fA-F:.\/]+" style="width: 250px;"></div>
+                    <div><input type="text" name="reason" placeholder="Reason (optional)" style="width: 250px;"></div>
+                    <button type="submit" class="button button-primary">Block IP</button>
+                </form></div>
+            <div class="witen-card">
+				<form method="get" action="" style="display:flex;gap:10px;margin-bottom:12px;">
+					<input type="hidden" name="page" value="<?php echo esc_attr( self::MENU_SLUG . '-blocked' ); ?>">
+					<label class="screen-reader-text" for="witen-blocklist-search">Search blocklist</label>
+					<input id="witen-blocklist-search" type="search" name="s" value="<?php echo esc_attr( $search ); ?>" placeholder="Search IP or source" maxlength="64">
+					<button type="submit" class="button">Search blocklist</button>
+					<?php if ( $search !== '' ) : ?><a class="button" href="?page=<?php echo esc_attr( self::MENU_SLUG . '-blocked' ); ?>">Clear</a><?php endif; ?>
+				</form>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <?php wp_nonce_field( 'witen_bulk_action', '_witen_nonce' ); ?><input type="hidden" name="action" value="witen_bulk_action"><input type="hidden" name="context" value="blocked">
+                    <p style="margin-bottom: 6px;"><strong><?php echo esc_html( number_format_i18n( $total ) ); ?></strong> IPs currently installed for blocking.</p>
+                    <p class="description">Blocklist entries are policy data, not a count of requests stopped. Allowlist exceptions and other request checks can affect enforcement.</p>
+                    <?php if ( is_array( $sync_status ) && ( $sync_status['status'] ?? '' ) === 'success' ) : ?>
+                        <p class="description" style="margin-bottom: 10px;">Last collector sync received <?php echo esc_html( number_format_i18n( (int) ( $sync_status['received'] ?? 0 ) ) ); ?> entries; installed <?php echo esc_html( number_format_i18n( (int) ( $sync_status['installed'] ?? 0 ) ) ); ?> after <?php echo esc_html( number_format_i18n( (int) ( $sync_status['allowlist_exclusions'] ?? 0 ) ) ); ?> allowlist exclusions.</p>
+                    <?php elseif ( is_array( $sync_status ) && ( $sync_status['status'] ?? '' ) === 'failed' ) : ?>
+                        <p role="alert" class="description" style="color:#b32d2e; margin-bottom: 10px;">Last collector sync failed: <?php echo esc_html( (string) ( $sync_status['error'] ?? 'unknown error' ) ); ?></p>
+                    <?php else : ?>
+                        <p class="description" style="margin-bottom: 10px;">No completed collector blocklist sync has been recorded yet.</p>
+                    <?php endif; ?>
+                    <table class="witen-table"><thead><tr><th style="width: 30px;"><input type="checkbox" id="witen-select-all"></th><th>IP</th><th>Source</th><th>First Seen</th><th>Actions</th></tr></thead><tbody>
+                    <?php if ( empty( $items ) ) : ?><tr><td colspan="5" style="color: #646970;">No matching blocklist entries.</td></tr>
+                    <?php else : $current_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : ''; foreach ( $items as $ip => $entry ) : ?>
+                        <tr><td><input type="checkbox" name="ips[]" value="<?php echo esc_attr( $ip ); ?>"></td><td class="ip"><?php echo esc_html( $ip ); ?></td><td><?php echo esc_html( implode( ', ', $entry['sources'] ) ); ?></td><td><?php echo esc_html( $entry['timestamp'] > 0 ? wp_date( 'Y-m-d H:i:s', $entry['timestamp'] ) : 'Unknown' ); ?></td><td class="actions"><a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_unblock_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_unblock_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #d63638;">Unblock</a> | <a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_allowlist_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_allowlist_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #00a32a;">Allowlist</a></td></tr>
+                    <?php endforeach; endif; ?></tbody></table>
+                    <div style="margin-top: 10px; display: flex; gap: 10px;"><select name="bulk_action" style="width: 200px;"><option value="">Bulk Actions</option><option value="unblock">Remove Selected</option><option value="allowlist">Allowlist Selected</option></select><button type="submit" class="button">Apply</button></div>
+                </form>
+                <?php if ( $pages > 1 ) : ?><div style="margin-top: 16px;"><?php for ( $i = 1; $i <= $pages; $i++ ) : ?><a class="button <?php echo esc_attr( $i === $page ? 'button-primary' : '' ); ?>" href="?page=<?php echo esc_attr( self::MENU_SLUG . '-blocked' ); ?>&paged=<?php echo (int) $i; ?><?php echo $search !== '' ? '&s=' . rawurlencode( $search ) : ''; ?>"><?php echo (int) $i; ?></a><?php endfor; ?></div><?php endif; ?>
+            </div></div>
+        <?php
+    }
+
+    // ----------------------------------------------------------------
+    // Allowlist
+    // ----------------------------------------------------------------
+
+    public function render_allowlist() {
+        $core = Witen_Core::get_instance();
+        $list = $core->get_allowlist();
+		$labels = $core->get_allowlist_labels();
+        arsort( $list, SORT_NUMERIC );
+        ?>
+        <div class="wrap witen-wrap"><h1>Allowlist</h1><?php $this->render_notice(); ?>
+            <div class="witen-card"><h2>Add to Allowlist</h2><p class="description">Only IPs you add appear here. These user-managed IPs bypass all blocking checks; collector-managed known-bot policy is configured separately.</p>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: flex; gap: 10px; align-items: flex-end;">
+                    <?php wp_nonce_field( 'witen_allowlist_ip', '_witen_nonce' ); ?><input type="hidden" name="action" value="witen_allowlist_ip">
+                    <div><input type="text" name="ip" placeholder="IP address" required pattern="[0-9a-fA-F:.\/]+" style="width: 250px;"></div>
+					<div><input type="text" name="label" placeholder="Label, e.g. office VPN" maxlength="200" required style="width: 250px;"></div>
+                    <button type="submit" class="button button-primary">Allowlist IP</button></form></div>
+            <div class="witen-card">
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <?php wp_nonce_field( 'witen_bulk_action', '_witen_nonce' ); ?><input type="hidden" name="action" value="witen_bulk_action"><input type="hidden" name="context" value="allowlist">
+                    <table class="witen-table"><thead><tr><th style="width: 30px;"><input type="checkbox" id="witen-select-all-wl"></th><th>IP</th><th>Label</th><th>Added</th><th>Actions</th></tr></thead><tbody>
+                    <?php if ( empty( $list ) ) : ?><tr><td colspan="5" style="color: #646970;">No allowed IPs.</td></tr>
+                    <?php else : $current_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : ''; foreach ( $list as $ip => $ts ) : ?>
+                        <tr><td><input type="checkbox" name="ips[]" value="<?php echo esc_attr( $ip ); ?>"></td><td class="ip"><?php echo esc_html( $ip ); ?></td><td><?php echo esc_html( $labels[ $ip ] ?? 'Unlabeled legacy entry' ); ?></td><td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', $ts ) ); ?></td><td class="actions"><a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_unallowlist_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_unallowlist_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #d63638;">Remove</a></td></tr>
+                    <?php endforeach; endif; ?></tbody></table>
+                    <div style="margin-top: 10px;"><button type="submit" name="bulk_action" value="unallowlist" class="button">Remove Selected</button></div>
+                </form></div></div>
+        <?php
+    }
+
+    public function render_htaccess_management() {
+        if ( ! Witen_Network_Policy::can_manage_shared_files() ) {
+            echo '<div class="wrap"><h1>.htaccess Management</h1><p>' . esc_html__( 'The .htaccess file is shared by the network. A network administrator can manage it from the main site.', 'witen-blocker' ) . '</p></div>';
+            return;
+        }
+        $enabled = (bool) get_option( 'witen_advanced_htaccess_editor', false );
+        ?>
+        <div class="wrap witen-wrap"><h1>.htaccess Management</h1><?php $this->render_notice(); ?>
+            <div class="witen-card">
+                <h2>Advanced .htaccess Viewer and Editor</h2>
+                <?php if ( $enabled ) : ?>
+                    <p>The advanced viewer/editor is enabled. Witen validates writes, saves a local backup, and replaces the file atomically.</p>
+                    <p><a class="button button-primary" href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan#witen-htaccess-editor' ) ); ?>">Open .htaccess Editor</a></p>
+                <?php else : ?>
+                    <p>The viewer/editor is disabled. This is an advanced feature because an invalid Apache directive can make the site unavailable.</p>
+                    <p><a class="button button-primary" href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings#witen-advanced-settings' ) ); ?>">Enable in Advanced Settings</a></p>
+                <?php endif; ?>
+            </div>
+            <div class="witen-card" id="witen-htaccess-hardening">
+                <h2>.htaccess Hardening</h2>
+                <p>Witen's managed hardening rules and their current state are available on the Security Scan page.</p>
+                <p><a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan#witen-htaccess-hardening' ) ); ?>">View Hardening Rules</a></p>
+            </div>
+        </div>
+        <?php
+    }
+
+    // ----------------------------------------------------------------
+    // Security Scan
+    // ----------------------------------------------------------------
+
+    public function render_security_scan() {
+        require_once __DIR__ . '/class-file-integrity.php';
+
+        $now = time();
+
+        // Fetch stats and scan results
+        $stats  = Witen_File_Integrity::get_stats();
+        $next_scan = Witen_File_Integrity::get_next_scheduled_time();
+        $baseline_json = get_option( 'witen_file_baseline', '' );
+        $has_baseline  = $baseline_json !== '';
+
+        // Fetch last scan changes
+        $scan_changes = $has_baseline ? Witen_File_Integrity::get_changes() : [];
+        $integrity_findings = class_exists( 'Witen_Malware_Scanner' ) ? Witen_Malware_Scanner::get_findings() : [];
+
+        // Suspicious PHP files
+        $suspicious = Witen_File_Integrity::detect_new_php();
+
+        // Admin user detection
+        $risky_users = [];
+        if ( function_exists( 'get_users' ) ) {
+            $risky_users = ( new Witen_Admin_Scan_Data() )->find_risky_users( 'get_users' );
+        }
+        ?>
+        <div class="wrap witen-wrap">
+            <h1>Security Scan</h1>
+            <?php $this->render_notice(); ?>
+
+            <!-- File Integrity -->
+            <div class="witen-card">
+                <h2>File Integrity Monitor</h2>
+                <p class="description">Compares PHP files under wp-content with a stored baseline to detect changes, additions, or deletions. Changes may be legitimate and require review.</p>
+
+                <div class="witen-status" style="margin-top: 16px;">
+                    <div class="witen-stat">
+                        <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $stats['total_php'] ) ); ?></div>
+                        <div class="witen-stat-label">PHP Files Tracked</div>
+                    </div>
+                    <div class="witen-stat<?php echo $stats['changed'] > 0 ? ' bad' : ' good'; ?>">
+                        <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $stats['changed'] ) ); ?></div>
+                        <div class="witen-stat-label">Changes Detected</div>
+                    </div>
+                    <div class="witen-stat<?php echo $stats['new'] > 0 ? ' bad' : ' good'; ?>">
+                        <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $stats['new'] ) ); ?></div>
+                        <div class="witen-stat-label">New Files</div>
+                    </div>
+                    <div class="witen-stat">
+                        <div class="witen-stat-value">
+                            <?php echo esc_html( $stats['last_scan'] ? human_time_diff( $stats['last_scan'], $now ) . ' ago' : 'Never' ); ?>
+                        </div>
+                        <div class="witen-stat-label">Last Scan</div>
+                    </div>
+                    <?php
+                    if ( $next_scan > 0 ) :
+                    ?>
+                    <div class="witen-stat good">
+                        <div class="witen-stat-value">
+                            <?php echo esc_html( human_time_diff( $next_scan, $now ) ); ?>
+                        </div>
+                        <div class="witen-stat-label">Next Auto-Scan</div>
+                    </div>
+                    <?php endif; ?>
+                </div>
+
+                <?php if ( $next_scan > 0 ) : ?>
+                    <p style="color: #00a32a; margin-top: 6px;">
+                        <span class="witen-badge witen-badge-safe">Auto-Scan Enabled</span>
+                        File integrity scans run daily at 3 AM via the background job system.
+                        Next scan in <?php echo esc_html( human_time_diff( $next_scan, $now ) ); ?>.
+                    </p>
+                <?php elseif ( Witen_Scheduler::has_action_scheduler() ) : ?>
+                    <p style="color: #d63638; margin-top: 6px;">
+                        <span class="witen-badge witen-badge-danger">Not Scheduled</span>
+                        Automatic scans are not active. Re-activate the plugin to schedule them,
+                        or run a manual scan above.
+                    </p>
+                <?php else : ?>
+                    <p style="color: #646970; margin-top: 6px;">
+                        <span class="witen-badge witen-badge-neutral">Not Scheduled</span>
+                        Automatic scans have not been scheduled. Re-activate the plugin to
+                        schedule them. Scans use a non-blocking loopback and run in a separate
+                        request to avoid delaying normal page loads.
+                    </p>
+                <?php endif; ?>
+
+                <div style="display: flex; gap: 10px; margin-top: 10px;">
+                    <?php if ( ! $has_baseline ) : ?>
+                        <a href="<?php echo esc_url( wp_nonce_url(
+                            admin_url( 'admin-post.php?action=witen_integrity_action&scan_action=build_baseline' ),
+                            'witen_scan',
+                            '_witen_nonce'
+                        ) ); ?>" class="button button-primary">Build Baseline</a>
+                    <?php else : ?>
+                        <a href="<?php echo esc_url( wp_nonce_url(
+                            admin_url( 'admin-post.php?action=witen_integrity_action&scan_action=run_scan' ),
+                            'witen_scan',
+                            '_witen_nonce'
+                        ) ); ?>" class="button button-primary">Run Scan</a>
+                        <a href="<?php echo esc_url( wp_nonce_url(
+                            admin_url( 'admin-post.php?action=witen_integrity_action&scan_action=build_baseline' ),
+                            'witen_scan',
+                            '_witen_nonce'
+                        ) ); ?>" class="button">Rebuild Baseline</a>
+                    <?php endif; ?>
+                </div>
+
+                <?php if ( $has_baseline && ! empty( $scan_changes ) ) : ?>
+                    <h3 style="margin-top: 20px;">Detected Changes</h3>
+                    <table class="witen-table">
+                        <thead>
+                            <tr>
+                                <th>File</th>
+                                <th>Status</th>
+                                <th>Old Hash</th>
+                                <th>New Hash</th>
+                                <th>File Details</th>
+                                <th>Malware Analysis</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ( $scan_changes as $change ) : ?>
+                            <?php
+                            $full_path = Witen_Paths::content_file( $change['path'] );
+                            $file_size = $full_path !== null ? @filesize( $full_path ) : false;
+                            $file_mtime = $full_path !== null ? @filemtime( $full_path ) : false;
+                            $file_findings = array_values( array_filter( $integrity_findings, static function ( $finding ) use ( $change ): bool {
+                                return is_array( $finding ) && ( $finding['file'] ?? '' ) === $change['path'];
+                            } ) );
+                            ?>
+                            <tr>
+                                <td style="font-family: monospace; font-size: 12px; word-break: break-all;"><?php echo esc_html( $change['path'] ); ?></td>
+                                <td>
+                                    <?php
+                                    $badge_class = 'witen-badge';
+                                    if ( $change['status'] === 'new' ) {
+                                        $badge_class .= ' witen-badge-danger';
+                                    } elseif ( $change['status'] === 'modified' ) {
+                                        $badge_class .= ' witen-badge-danger';
+                                    } elseif ( $change['status'] === 'deleted' ) {
+                                        $badge_class .= ' witen-badge-safe';
+                                    }
+                                    ?>
+                                    <span class="<?php echo esc_attr( $badge_class ); ?>"><?php echo esc_html( $change['status'] ); ?></span>
+                                </td>
+                                <td style="font-family: monospace; font-size: 11px;"><?php echo esc_html( $change['old_hash'] ?: '-' ); ?></td>
+                                <td style="font-family: monospace; font-size: 11px;"><?php echo esc_html( $change['new_hash'] ?: '-' ); ?></td>
+                                <td style="font-size: 12px;">
+                                    <?php if ( $change['status'] === 'deleted' ) : ?>
+                                        File no longer exists.
+                                    <?php else : ?>
+                                        <?php echo esc_html( $file_size === false ? 'Size unavailable' : number_format_i18n( $file_size ) . ' bytes' ); ?><br>
+                                        <?php echo esc_html( $file_mtime === false ? 'Modified time unavailable' : 'Modified ' . wp_date( 'Y-m-d H:i:s', $file_mtime ) ); ?>
+                                    <?php endif; ?>
+                                </td>
+                                <td style="font-size: 12px;">
+                                    <?php if ( empty( $file_findings ) ) : ?>
+                                        <span class="witen-badge witen-badge-safe">No pattern matched</span>
+                                    <?php else : ?>
+                                        <?php foreach ( $file_findings as $finding ) : ?>
+                                            <span class="witen-badge witen-badge-danger"><?php echo esc_html( strtoupper( (string) ( $finding['confidence'] ?? 'unknown' ) ) ); ?></span>
+                                            line <?php echo (int) ( $finding['line'] ?? 0 ); ?>:
+                                            <?php echo esc_html( (string) ( $finding['description'] ?? 'Suspicious pattern detected' ) ); ?><br>
+                                        <?php endforeach; ?>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                <?php elseif ( $has_baseline ) : ?>
+                    <p style="margin-top: 16px; color: #00a32a;">
+                        <span class="witen-badge">No changes detected</span>
+                        No file changes detected since last scan.
+                    </p>
+                <?php endif; ?>
+            </div>
+
+            <!-- Malware Scanner -->
+            <div class="witen-card">
+                <h2>Malware Scanner</h2>
+                <p class="description">Heuristic malware detection scans PHP and JavaScript files for backdoors, webshells, obfuscation, crypto miners, and spam injections. Does not require a signature corpus.</p>
+
+                <?php
+                $mal_stats = class_exists( 'Witen_Malware_Scanner' ) ? Witen_Malware_Scanner::get_stats() : [];
+                $mal_last  = $mal_stats['last_scan'] ?? 0;
+                $mal_next  = class_exists( 'Witen_Malware_Scanner' ) ? Witen_Malware_Scanner::get_next_scheduled_time() : 0;
+                ?>
+
+                <div class="witen-status" style="margin-top: 16px;">
+                    <div class="witen-stat<?php echo ( $mal_stats['high'] ?? 0 ) > 0 ? ' bad' : ' good'; ?>">
+                        <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $mal_stats['high'] ?? 0 ) ); ?></div>
+                        <div class="witen-stat-label">High Confidence</div>
+                    </div>
+                    <div class="witen-stat">
+                        <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $mal_stats['medium'] ?? 0 ) ); ?></div>
+                        <div class="witen-stat-label">Medium</div>
+                    </div>
+                    <div class="witen-stat">
+                        <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $mal_stats['low'] ?? 0 ) ); ?></div>
+                        <div class="witen-stat-label">Low</div>
+                    </div>
+                    <div class="witen-stat">
+                        <div class="witen-stat-value">
+                            <?php echo esc_html( $mal_last ? human_time_diff( $mal_last, $now ) . ' ago' : 'Never' ); ?>
+                        </div>
+                        <div class="witen-stat-label">Last Scan</div>
+                    </div>
+                    <?php if ( $mal_next > 0 ) : ?>
+                    <div class="witen-stat good">
+                        <div class="witen-stat-value">
+                            <?php echo esc_html( human_time_diff( $mal_next, $now ) ); ?>
+                        </div>
+                        <div class="witen-stat-label">Next Auto-Scan</div>
+                    </div>
+                    <?php endif; ?>
+                </div>
+
+                <?php if ( $mal_next > 0 ) : ?>
+                    <p style="color: #00a32a; margin-top: 6px;">
+                        <span class="witen-badge witen-badge-safe">Auto-Scan Enabled</span>
+                        Malware scans run daily at 4 AM via the background job system.
+                        Next scan in <?php echo esc_html( human_time_diff( $mal_next, $now ) ); ?>.
+                    </p>
+                <?php elseif ( Witen_Scheduler::has_action_scheduler() ) : ?>
+                    <p style="color: #d63638; margin-top: 6px;">
+                        <span class="witen-badge witen-badge-danger">Not Scheduled</span>
+                        Re-activate the plugin to schedule automatic malware scans.
+                    </p>
+                <?php endif; ?>
+
+                <?php
+                $mal_findings = class_exists( 'Witen_Malware_Scanner' ) ? Witen_Malware_Scanner::get_findings() : [];
+                ?>
+                <?php if ( ! empty( $mal_findings ) ) : ?>
+                    <h3 style="margin-top: 20px;">Latest Scan Findings</h3>
+                    <table class="witen-table" style="font-size: 13px;">
+                        <thead>
+                            <tr>
+                                <th>File</th>
+                                <th style="width: 70px;">Line</th>
+                                <th style="width: 100px;">Confidence</th>
+                                <th>Description</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ( $mal_findings as $f ) : ?>
+                            <tr>
+                                <td style="font-family: monospace; font-size: 12px; word-break: break-all;">
+                                    <?php echo esc_html( $f['file'] ?? '' ); ?>
+                                </td>
+                                <td><?php echo (int) ( $f['line'] ?? 0 ); ?></td>
+                                <td>
+                                    <?php
+                                    $conf = $f['confidence'] ?? 'low';
+                                    $badge = 'witen-badge';
+                                    if ( $conf === 'high' ) {
+                                        $badge .= ' witen-badge-danger';
+                                    } elseif ( $conf === 'medium' ) {
+                                        $badge .= '';
+                                    }
+                                    ?>
+                                    <span class="<?php echo esc_attr( $badge ); ?>"><?php echo esc_html( strtoupper( $conf ) ); ?></span>
+                                </td>
+                                <td style="font-size: 13px;"><?php echo esc_html( $f['description'] ?? '' ); ?></td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                <?php elseif ( $mal_last > 0 ) : ?>
+                    <p style="margin-top: 16px; color: #00a32a;">
+                        <span class="witen-badge">No patterns detected</span>
+                        No known malware patterns detected in the last scan.
+                        This does not establish that every file is safe or free of malware.
+                    </p>
+                <?php else : ?>
+                    <p style="margin-top: 16px; color: #646970;">
+                        No malware scan has run yet. Scans run automatically once daily via the background job system.
+                        <br>To run one now, activate the plugin or wait for the next scheduled scan.
+                    </p>
+                <?php endif; ?>
+            </div>
+
+            <!-- Suspicious PHP Files -->
+            <div class="witen-card">
+                <h2>Suspicious PHP Files</h2>
+                <p class="description">PHP files found under media uploads, where executable server-side code is not normally expected. Plugin and theme PHP files are monitored by the file integrity baseline instead.</p>
+
+                <?php if ( empty( $suspicious ) ) : ?>
+                    <p style="color: #00a32a;">
+                        <span class="witen-badge">No matching files</span>
+                        No PHP files detected in the checked media uploads paths.
+                    </p>
+                <?php else : ?>
+                    <?php foreach ( $suspicious as $context => $files ) : ?>
+                        <h3 style="margin-top: 16px;"><?php echo esc_html( ucfirst( $context ) ); ?></h3>
+                        <table class="witen-table">
+                            <thead>
+                                <tr><th>File Path</th></tr>
+                            </thead>
+                            <tbody>
+                            <?php foreach ( $files as $file ) : ?>
+                                <tr>
+                                    <td style="font-family: monospace; font-size: 12px; word-break: break-all;">
+                                        <span class="witen-badge witen-badge-danger">PHP</span>
+                                        <?php echo esc_html( $context . '/' . $file ); ?>
+                                    </td>
+                                </tr>
+                            <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                    <?php endforeach; ?>
+                <?php endif; ?>
+            </div>
+
+            <!-- Admin User Detection -->
+            <div class="witen-card">
+                <h2>Risky User Accounts</h2>
+                <p class="description">Scans for user accounts with easily-guessable usernames that are common brute-force attack targets.</p>
+
+                <?php if ( empty( $risky_users ) ) : ?>
+                    <p style="color: #00a32a;">
+                        <span class="witen-badge">No matching usernames</span>
+                        No accounts matched the checked common usernames. This check does not assess passwords or account compromise.
+                    </p>
+                <?php else : ?>
+                    <table class="witen-table">
+                        <thead>
+                            <tr>
+                                <th>Username</th>
+                                <th>Email</th>
+                                <th>Role</th>
+                                <th>Risk</th>
+                                <th>Note</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ( $risky_users as $user ) : ?>
+                            <tr>
+                                <td style="font-family: monospace; font-weight: 600;"><?php echo esc_html( $user['username'] ); ?></td>
+                                <td><?php echo esc_html( $user['email'] ); ?></td>
+                                <td><?php echo esc_html( $user['role'] ); ?></td>
+                                <td>
+                                    <span class="witen-badge <?php echo $user['risk'] === 'high' ? 'witen-badge-danger' : ''; ?>">
+                                        <?php echo esc_html( strtoupper( $user['risk'] ) ); ?>
+                                    </span>
+                                </td>
+                                <td style="font-size: 13px; color: #646970;">
+                                    <?php if ( $user['display_name'] === $user['username'] ) : ?>
+                                        Display name matches login — exposes username publicly.
+                                    <?php else : ?>
+                                        Common attack-target username.
+                                    <?php endif; ?>
+                                    <a href="<?php echo esc_url( admin_url( 'users.php?s=' . urlencode( $user['username'] ) ) ); ?>" class="button button-small" style="margin-left: 8px;">
+                                        View User
+                                    </a>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                    <p style="margin-top: 12px; color: #646970; font-size: 13px;">
+                        Consider renaming these users or changing their display names via the
+                        <a href="<?php echo esc_url( admin_url( 'users.php' ) ); ?>">Users</a> page.
+                    </p>
+                <?php endif; ?>
+            </div>
+
+            <!-- Login Page Rename -->
+            <div class="witen-card">
+                <h2>Rename Login Page</h2>
+                <p class="description">Change the WordPress login URL from <code>/wp-login.php</code> to a custom slug. Requests to the default login URL are rejected inside WordPress/PHP. Attackers who know the custom URL can still attempt to log in.</p>
+
+                <?php $login_slug = get_option( 'witen_login_slug', '' ); ?>
+
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="margin-top: 16px;">
+                    <?php wp_nonce_field( 'witen_login_slug', '_witen_nonce' ); ?>
+                    <input type="hidden" name="action" value="witen_save_login_slug">
+
+                    <table class="form-table">
+                        <tr>
+                            <th scope="row"><label for="witen_login_slug">Login Slug</label></th>
+                            <td>
+                                <input type="text" id="witen_login_slug" name="witen_login_slug"
+                                       value="<?php echo esc_attr( $login_slug ); ?>"
+                                       placeholder="e.g. mylogin"
+                                       pattern="[a-zA-Z0-9_-]*"
+                                       style="width: 300px;">
+                                <p class="description">
+                                    Only letters, numbers, hyphens, and underscores are allowed.
+                                    <?php if ( $login_slug !== '' ) : ?>
+                                        <br>Current login URL: <code><?php echo esc_html( home_url( '/' . $login_slug ) ); ?></code>
+                                    <?php endif; ?>
+                                    Leave empty to disable (default: <code>/wp-login.php</code>).
+                                </p>
+                            </td>
+                        </tr>
+                    </table>
+
+                    <p class="submit">
+                        <button type="submit" class="button button-primary">Save Login Slug</button>
+                    </p>
+                </form>
+            </div>
+
+            <!-- .htaccess Hardening -->
+            <?php
+            require_once __DIR__ . '/class-htaccess-hardening.php';
+            $ht_rules   = Witen_Htaccess_Hardening::get_rules();
+            $ht_enabled = Witen_Htaccess_Hardening::get_enabled_rules();
+            $ht_grade   = Witen_Htaccess_Hardening::get_grade();
+            $ht_writable = Witen_Htaccess_Hardening::is_writable();
+            $ht_active_count = count( array_filter( $ht_enabled ) );
+            ?>
+            <div class="witen-card" id="witen-htaccess-hardening">
+                <h2>.htaccess Hardening</h2>
+                <p class="description">One-click server-level security rules for Apache-powered hosts. Each rule is written to your <code>.htaccess</code> file inside <code># BEGIN Witen Hardening</code> markers.</p>
+
+                <?php if ( ! $ht_writable ) : ?>
+                    <div class="witen-notice witen-notice-error" style="margin-top: 16px;">
+                        <strong>Cannot write to .htaccess.</strong> Your server may not support .htaccess files
+                        (common on Nginx or Windows/IIS). These rules can still be applied manually.
+                    </div>
+                <?php endif; ?>
+
+                <div class="witen-status" style="margin-top: 16px;">
+                    <div class="witen-stat<?php echo $ht_grade['grade'] === 'A' || $ht_grade['grade'] === 'B' ? ' good' : ( $ht_grade['grade'] === 'F' ? ' bad' : '' ); ?>">
+                        <div class="witen-stat-value"><?php echo esc_html( $ht_grade['grade'] ); ?></div>
+                        <div class="witen-stat-label">Hardening Configuration Grade</div>
+                    </div>
+                    <div class="witen-stat">
+                        <div class="witen-stat-value"><?php echo (int) $ht_active_count; ?> / <?php echo count( $ht_rules ); ?></div>
+                        <div class="witen-stat-label">Rules Enabled in Settings</div>
+                    </div>
+                    <div class="witen-stat">
+                        <div class="witen-stat-value"><?php echo (int) round( $ht_grade['percentage'] ); ?>%</div>
+                        <div class="witen-stat-label">Weighted Rule Coverage</div>
+                    </div>
+                </div>
+
+                <p class="description">The grade measures the weighted share of hardening rules enabled in settings. It does not assess overall site security or verify that the web server enforces these rules.</p>
+
+                <div style="display: flex; gap: 10px; margin: 10px 0 20px;">
+                    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: inline;">
+                        <?php wp_nonce_field( 'witen_htaccess', '_witen_nonce' ); ?>
+                        <input type="hidden" name="action" value="witen_htaccess_toggle">
+                        <input type="hidden" name="toggle" value="all_on">
+                        <button type="submit" class="button button-primary">Enable All</button>
+                    </form>
+                    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: inline;">
+                        <?php wp_nonce_field( 'witen_htaccess', '_witen_nonce' ); ?>
+                        <input type="hidden" name="action" value="witen_htaccess_toggle">
+                        <input type="hidden" name="toggle" value="all_off">
+                        <button type="submit" class="button">Disable All</button>
+                    </form>
+                </div>
+
+                <table class="witen-table">
+                    <thead>
+                        <tr>
+                            <th style="width: 30px;">Active</th>
+                            <th>Rule</th>
+                            <th>Description</th>
+                            <th style="width: 90px;">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    <?php foreach ( $ht_rules as $id => $rule ) :
+                        $is_active = ! empty( $ht_enabled[ $id ] );
+                    ?>
+                        <tr>
+                            <td style="text-align: center;">
+                                <?php if ( $is_active ) : ?>
+                                    <span class="witen-badge witen-badge-safe">ON</span>
+                                <?php else : ?>
+                                    <span class="witen-badge">OFF</span>
+                                <?php endif; ?>
+                            </td>
+                            <td><strong><?php echo esc_html( $rule['label'] ); ?></strong></td>
+                            <td style="font-size: 13px; color: #555;"><?php echo esc_html( $rule['description'] ); ?></td>
+                            <td>
+                                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: inline;">
+                                    <?php wp_nonce_field( 'witen_htaccess', '_witen_nonce' ); ?>
+                                    <input type="hidden" name="action" value="witen_htaccess_toggle">
+                                    <input type="hidden" name="toggle" value="rule">
+                                    <input type="hidden" name="rule_id" value="<?php echo esc_attr( $id ); ?>">
+                                    <input type="hidden" name="enable" value="<?php echo $is_active ? '0' : '1'; ?>">
+                                    <button type="submit" class="button button-small"
+                                        <?php echo ! $ht_writable ? 'disabled' : ''; ?>>
+                                        <?php echo $is_active ? 'Disable' : 'Enable'; ?>
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+
+            <?php if ( (bool) get_option( 'witen_advanced_htaccess_editor', false ) ) :
+                require_once __DIR__ . '/class-htaccess-editor.php';
+                $ht_editor_state = ( new Witen_Htaccess_Editor() )->inspect();
+            ?>
+            <div class="witen-card" id="witen-htaccess-editor">
+                <h2>Advanced .htaccess Editor</h2>
+                <p class="description"><strong>Warning:</strong> Invalid Apache directives can take the site offline. Witen saves atomically, keeps a local backup, and refuses to overwrite a file changed since this page loaded.</p>
+                <?php if ( $ht_editor_state['error'] !== '' ) : ?>
+                    <div class="witen-notice witen-notice-error"><?php echo esc_html( $ht_editor_state['error'] ); ?></div>
+                <?php else : ?>
+                    <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                        <?php wp_nonce_field( 'witen_save_htaccess', '_witen_nonce' ); ?>
+                        <input type="hidden" name="action" value="witen_save_htaccess">
+                        <input type="hidden" name="checksum" value="<?php echo esc_attr( $ht_editor_state['checksum'] ); ?>">
+                        <textarea name="htaccess_content" rows="24" spellcheck="false" style="width:100%;font-family:monospace;white-space:pre;" <?php disabled( ! $ht_editor_state['writable'] ); ?>><?php echo esc_textarea( $ht_editor_state['content'] ); ?></textarea>
+                        <p><?php echo (int) $ht_editor_state['size']; ?> bytes. File: <code><?php echo esc_html( ABSPATH . '.htaccess' ); ?></code></p>
+                        <p class="submit"><button type="submit" class="button button-primary" <?php disabled( ! $ht_editor_state['writable'] ); ?>>Save .htaccess</button></p>
+                    </form>
+                <?php endif; ?>
+            </div>
+            <?php endif; ?>
+        </div>
+        <?php
+    }
+
+    public function handle_save_bots() {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_save_bots', '_witen_nonce' );
+
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- normalized here and each state is sanitized immediately below.
+        $bot_states = isset( $_POST['bot_state'] ) && is_array( $_POST['bot_state'] ) ? wp_unslash( $_POST['bot_state'] ) : [];
+        $bot_states = array_map( 'sanitize_text_field', $bot_states );
+
+        set_transient( 'witen_admin_notice', ( new Witen_Admin_Actions() )->save_bots( $bot_states ), 30 );
+
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-bots' ) );
+        exit;
+    }
+
+    public function handle_integrity_action() {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_scan', '_witen_nonce' );
+        $action = isset( $_GET['scan_action'] ) ? sanitize_text_field( wp_unslash( $_GET['scan_action'] ) ) : '';
+        $notice = ( new Witen_Admin_Actions() )->run_integrity_action( $action );
+        set_transient( 'witen_admin_notice', $notice, 30 );
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan' ) );
+        exit;
+    }
+
+    public function handle_save_login_slug() {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_login_slug', '_witen_nonce' );
+
+        $slug = isset( $_POST['witen_login_slug'] )
+            ? sanitize_text_field( wp_unslash( $_POST['witen_login_slug'] ) )
+            : '';
+
+        $notice = ( new Witen_Admin_Actions() )->save_login_slug( $slug );
+        if ( $notice[0] === 'error' ) {
+            set_transient( 'witen_admin_notice', $notice, 30 );
+            wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan' ) );
+            exit;
+        }
+
+        if ( function_exists( 'flush_rewrite_rules' ) ) {
+            flush_rewrite_rules();
+        }
+
+        set_transient( 'witen_admin_notice', $notice, 30 );
+
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan' ) );
+        exit;
+    }
+
+    public function handle_htaccess_toggle() {
+        if ( ! Witen_Network_Policy::can_manage_shared_files() ) { wp_die( 'Only a network administrator on the main site can manage shared server settings.' ); }
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_htaccess', '_witen_nonce' );
+
+        require_once __DIR__ . '/class-htaccess-hardening.php';
+
+        $toggle = isset( $_POST['toggle'] ) ? sanitize_text_field( wp_unslash( $_POST['toggle'] ) ) : '';
+
+        $rule_id = isset( $_POST['rule_id'] ) ? sanitize_text_field( wp_unslash( $_POST['rule_id'] ) ) : '';
+        $enable  = isset( $_POST['enable'] ) && sanitize_text_field( wp_unslash( $_POST['enable'] ) ) === '1';
+        $notice = ( new Witen_Admin_Actions() )->update_hardening(
+            $toggle,
+            $rule_id,
+            $enable,
+            array_keys( Witen_Htaccess_Hardening::get_rules() ),
+            static fn ( bool $state ) => Witen_Htaccess_Hardening::toggle_all( $state ),
+            static fn ( string $rule ) => Witen_Htaccess_Hardening::enable_rule( $rule ),
+            static fn ( string $rule ) => Witen_Htaccess_Hardening::disable_rule( $rule )
+        );
+        set_transient( 'witen_admin_notice', $notice, 30 );
+
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan' ) );
+        exit;
+    }
+
+    public function handle_save_advanced() {
+        if ( ! Witen_Network_Policy::can_manage_shared_files() ) { wp_die( 'Only a network administrator on the main site can manage shared server settings.' ); }
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_save_advanced', '_witen_nonce' );
+        update_option( 'witen_advanced_htaccess_editor', ! empty( $_POST['htaccess_editor_enabled'] ), false );
+		$core=Witen_Core::get_instance();
+		$is_pro=$core->can_use_htaccess_backups();
+			$profile=isset($_POST['blocklist_profile'])?sanitize_text_field(wp_unslash($_POST['blocklist_profile'])):'wordpress';
+		if(!in_array($profile,[ 'wordpress','ssh','global','correlated' ],true)||($profile!=='wordpress'&&!$core->is_pro())){$profile='wordpress';}
+			$strictness=isset($_POST['blocklist_strictness'])?sanitize_text_field(wp_unslash($_POST['blocklist_strictness'])):'balanced';
+		if(!in_array($strictness,[ 'conservative','balanced','broad','aggressive' ],true)){$strictness='balanced';}
+		update_option('witen_blocklist_strictness',$strictness,false);
+		$tor_policy=isset($_POST['tor_exit_policy'])?sanitize_text_field(wp_unslash($_POST['tor_exit_policy'])):'allow';
+		update_option('witen_tor_exit_policy',in_array($tor_policy,[ 'allow','block' ],true)?$tor_policy:'allow',false);
+		update_option(Witen_Core::USER_AGENT_MISSING_OPTION,!empty($_POST['deny_missing_user_agent']),false);
+		if(!$core->update_blocklist_profile_selection($profile)){$core->store_local_blocklist_profile_selection($profile);}
+		update_option(Witen_Htaccess_Backups::OPTION_ENABLED,$is_pro&&!empty($_POST['htaccess_offsite_backups']),false);
+        set_transient( 'witen_admin_notice', [ 'success', 'Advanced settings saved.' ], 30 );
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ) );
+        exit;
+    }
+
+    public function handle_save_htaccess() {
+        if ( ! Witen_Network_Policy::can_manage_shared_files() ) { wp_die( 'Only a network administrator on the main site can manage shared server settings.' ); }
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_save_htaccess', '_witen_nonce' );
+        if ( ! (bool) get_option( 'witen_advanced_htaccess_editor', false ) ) {
+            $notice = [ 'error', 'The advanced .htaccess editor is disabled.' ];
+        } elseif ( ! isset( $_POST['htaccess_content'], $_POST['checksum'] )
+            || ! is_string( $_POST['htaccess_content'] ) || ! is_string( $_POST['checksum'] )
+        ) {
+            $notice = [ 'error', 'File content and checksum must be single text values.' ];
+        } else {
+            require_once __DIR__ . '/class-htaccess-editor.php';
+            // Raw directives are required here; nonce, capability, checksum, and editor validation protect the write boundary.
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+            $content  = isset( $_POST['htaccess_content'] ) && is_string( $_POST['htaccess_content'] ) ? wp_unslash( $_POST['htaccess_content'] ) : '';
+            $checksum = isset( $_POST['checksum'] ) ? sanitize_text_field( wp_unslash( $_POST['checksum'] ) ) : '';
+            $notice = ( new Witen_Htaccess_Editor() )->save( $content, $checksum );
+			if ( $notice[0] === 'success' && class_exists( 'Witen_Audit_Log' ) ) {
+				Witen_Audit_Log::log( 'htaccess_edited', '.htaccess updated through the advanced editor', [
+					'checksum' => hash( 'sha256', $content === '' || substr( $content, -1 ) === "\n" ? $content : $content . "\n" ),
+				] );
+			}
+        }
+        set_transient( 'witen_admin_notice', $notice, 30 );
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan' ) );
+        exit;
+    }
+}

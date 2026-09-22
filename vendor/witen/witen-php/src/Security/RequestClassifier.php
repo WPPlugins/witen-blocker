@@ -1,0 +1,98 @@
+<?php
+declare(strict_types=1);
+
+namespace Witen\Security;
+
+final class RequestClassifier
+{
+    /** @param list<string> $nativeStacks */
+    public function __construct(private readonly array $nativeStacks = []) {}
+
+    /** @return list<array{category:string,confidence:string,reason:string,identity?:string}> */
+    public function classify(string $method, string $uri, string $userAgent, bool $authenticated = false): array
+    {
+        if ($authenticated) return [];
+        $path = $this->path($uri);
+        $query = strtolower(rawurldecode((string) (parse_url(substr($uri, 0, 4096), PHP_URL_QUERY) ?: '')));
+        $findings = [];
+        if ($this->contains($path, ['/.git/', '/.env', '/.aws/', '/.docker/', '/config.php', '/settings.php', '/web.config']))
+            $findings[] = $this->finding('sensitive_file_probe', 'high', 'Sensitive configuration or repository path');
+        if (str_contains($path, '../') || str_contains(rawurldecode($path), '../'))
+            $findings[] = $this->finding('path_traversal', 'high', 'Directory traversal sequence');
+        if ($this->contains($query, ['union select', 'sleep(', 'benchmark(', '../', '<script', 'php://']))
+            $findings[] = $this->finding('malicious_input', 'high', 'Exploit-shaped query input');
+        if ($this->isWebshellProbe($uri))
+            $findings[] = $this->finding('webshell_probe', 'high', 'Executable file in a commonly writable path');
+        $stack = $this->contextMismatch($method, $uri, false);
+        if ($stack !== null) $findings[] = $this->finding('context_mismatch', 'medium', ucfirst($stack) . ' endpoint requested from a different application stack', $stack);
+        $bot = $this->bot($userAgent);
+        if ($bot !== null) $findings[] = $bot;
+        return $findings;
+    }
+
+    public function submissionCategory(string $method, string $uri, array $routes): ?string
+    {
+        if (strtoupper(trim($method)) !== 'POST' || count($routes) > 100) return null;
+        $path = $this->path($uri);
+        foreach ($routes as $category => $needles) {
+            if (!is_string($category) || !preg_match('/^[a-z][a-z0-9_-]{0,79}$/D', $category) || !is_array($needles)) continue;
+            if ($this->contains($path, array_slice(array_filter($needles, 'is_string'), 0, 50))) return $category;
+        }
+        return null;
+    }
+
+    public function contextMismatch(string $method, string $uri, bool $authenticated = false): ?string
+    {
+        if ($authenticated) return null;
+        return $this->foreignStack($this->path($uri), strtolower(rawurldecode((string) (parse_url(substr($uri, 0, 4096), PHP_URL_QUERY) ?: ''))));
+    }
+
+    public function probeCategory(string $uri): ?string
+    {
+        $path = $this->path($uri);
+        if ($path === '/.git' || str_starts_with($path, '/.git/')) return 'git_access';
+        if ($this->isWebshellProbe($uri)) return 'webshell_probe';
+        if (in_array($path,['/.env','/secrets.json','/wp-config.php'],true)||$this->contains($path, ['/.aws/','/.docker/','/phpmyadmin/','/wp-login.php','/xmlrpc.php','/backup/'])) return 'sensitive_file_probe';
+        return null;
+    }
+
+    public function isWebshellProbe(string $uri): bool
+    {
+        $path=$this->path($uri);$base=basename($path);
+        if($base==='shell'&&str_contains($path,'/wp-content/plugins/'))return true;
+        if(in_array($base,['b.php','m.php','mini.php','shell.php','upload.php','system.php','system_log.php','backup.php','config.php','wp.php','classwithtostring.php','chosen.php','packed.php','worksec.php','bolt.php','bless.php','shadow-bot.php','tinyfilemanager.php','lock360.php'],true)||(str_starts_with($base,'shell')&&str_ends_with($base,'.php')))return true;
+        return str_ends_with($base,'.php')&&$this->contains($path,['/wp-content/uploads/','/uploads/','/upload/','/storage/framework/views/','/cache/','/tmp/']);
+    }
+
+    private function bot(string $userAgent): ?array
+    {
+        $agent = strtolower(substr($userAgent, 0, 1000));
+        foreach ([
+            'bot_attack_tool' => ['high', 'Known security scanning tool', ['sqlmap','nikto','masscan','zgrab','nuclei','gobuster','dirbuster','acunetix']],
+            'bot_ai_crawler' => ['medium', 'AI crawler identity claimed by User-Agent', ['gptbot','claudebot','anthropic-ai','ccbot','bytespider','google-extended']],
+            'bot_search_crawler' => ['low', 'Search crawler identity is unverified', ['googlebot','bingbot','duckduckbot','yandexbot','baiduspider']],
+            'bot_automation' => ['low', 'Generic automated HTTP client', ['curl/','wget/','python-requests','go-http-client','libwww-perl']],
+        ] as $category => [$confidence, $reason, $names]) {
+            foreach ($names as $name) if (str_contains($agent, $name)) return $this->finding($category, $confidence, $reason, rtrim($name, '/'));
+        }
+        return null;
+    }
+
+    private function foreignStack(string $path, string $query): ?string
+    {
+        $stacks = [
+            'wordpress'=>['/wp-admin/','/wp-content/','/wp-login.php','/xmlrpc.php','/wp-json/'],
+            'joomla'=>['/administrator/','/components/com_','/media/com_'],
+            'drupal'=>['/core/install.php','/sites/default/','/vendor/drush/','/drupal/'],
+            'magento'=>['/app/etc/env.php','/pub/static/','/customer/account/login/','/magento/'],
+            'laravel'=>['/_ignition/','/storage/logs/laravel.log','/artisan','/telescope/'],
+            'django'=>['/__debug__/','/django-admin/','/admin/jsi18n/','/manage.py'],
+        ];
+        foreach ($stacks as $stack => $needles) if (!in_array($stack, $this->nativeStacks, true) && $this->contains($path, $needles)) return $stack;
+        return !in_array('joomla', $this->nativeStacks, true) && str_contains($query, 'option=com_') ? 'joomla' : null;
+    }
+
+    private function path(string $uri): string { $candidate=explode('?',trim(substr($uri,0,4096)),2)[0];if($candidate===''||$candidate[0]!=='/')return'/';$path=strtolower('/'.ltrim(rawurldecode($candidate),'/'));return preg_replace('#/+#','/',$path)??$path; }
+    private function contains(string $value, array $needles): bool { foreach ($needles as $needle) if ($needle !== '' && str_contains($value, $needle)) return true; return false; }
+    private function finding(string $category, string $confidence, string $reason, ?string $identity = null): array { return array_filter(compact('category','confidence','reason','identity'), static fn($value):bool=>$value!==null); }
+}
