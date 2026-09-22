@@ -11,9 +11,9 @@
     ),
     'versions' => array(
         'witen/witen-php' => array(
-            'pretty_version' => 'v1.4.3',
-            'version' => '1.4.3.0',
-            'reference' => '01db4e9044a9c5862b8714238f38a2517d98ffa2',
+            'pretty_version' => 'v1.4.4',
+            'version' => '1.4.4.0',
+            'reference' => '2a496a3a5f0ce092dcf404b6d0f7ad29ec8c4912',
             'type' => 'library',
             'install_path' => __DIR__ . '/../witen/witen-php',
             'aliases' => array(),

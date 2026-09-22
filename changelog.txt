@@ -1,5 +1,11 @@
 === Witen Blocker Changelog ===
 
+= 0.6.47 =
+* Block page-template traversal attempts (CVE-2026-87902) before template selection, including encoded values and POST parameters.
+* Reject these requests locally without depending on Collector DNS or installing an IP ban.
+* Report the detection and denied outcome without sending query parameters or form contents.
+* Rewrite the directory readme around protection, setup, and everyday use.
+
 = 0.6.46 =
 * Clarify setup instructions, service disclosures, and the plugin directory description.
 

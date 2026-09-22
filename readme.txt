@@ -4,122 +4,133 @@ Tags: security, firewall, blocklist, brute-force, spam
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.46
+Stable tag: 0.6.47
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Block abusive traffic, protect logins, and check suspicious files. Works locally or with Witen threat intelligence.
+Protect logins, block unwanted bots, reduce comment spam, and check for suspicious files. Add shared threat intelligence with Witen.
 
 == Description ==
 
-Witen Blocker provides local login protection, bot controls, and file checks without an account. Connect to Witen for shared threat intelligence.
+Witen Blocker helps protect your WordPress site from password guessing, unwanted bots, and comment spam. Add two-factor authentication, check suspicious file changes, and review detections and blocks in your WordPress dashboard.
 
-* Limit login failures and enable two-factor authentication.
-* Manage blocked IPs, trusted addresses, and individual bot policies.
-* Check core files against WordPress.org checksums and monitor content changes.
-* Scan files with bundled checks and connected detection catalogs.
-* Review activity and reporting status.
+Start with free local protection. Connect to Witen when you want blocklists informed by attacks seen across participating sites and servers.
 
-Local features have no paid unlock or trial expiry. Hosted plans determine remote feeds, refresh frequency, and off-site backup storage. Scan findings need review; they do not prove that a file is malicious.
+= Protect your logins =
 
-On shared hosting, enrolled sites check requests against local blocklists and return HTTP 403 for matches. Background jobs refresh intelligence and send reports. On managed servers, the optional Witen Warden agent can enforce blocks at the host firewall; WordPress retains its settings and bot policies.
+Limit repeated failed login attempts and add two-factor authentication with an authenticator app. Recovery codes give you a way back in if you lose your device.
 
-Connecting authorizes security-event sharing. Read the service and privacy disclosures below. Unconnected sites keep events local.
+= Decide which bots can visit =
+
+Choose which recognized search crawlers, AI crawlers, and automated clients to allow or block. Manage trusted addresses and review detections before blocking.
+
+= Cut down comment spam =
+
+Catch automated submissions with hidden form fields and timing checks. These checks run on your site without sending comment text to a spam service.
+
+= Find unexpected file changes =
+
+Compare WordPress core files with official checksums, monitor changes in your content directory, and scan files for suspicious patterns. Bundled checks work without an account. Connected sites can receive maintained malware catalogs. Review findings before taking action.
+
+= Learn from attacks beyond your own site =
+
+The optional Witen service combines security reports from participating sites and servers to identify repeat attackers and maintain shared blocklists. An enrolled site can block listed IPs even if they haven't attacked that site before. Reports are processed centrally; request checks use a local blocklist.
+
+Enrollment requires a Witen account and security-event sharing. All local features are free, with no trial expiry. Hosted plans determine feeds, update frequency, and off-site backup storage.
+
+= Run on shared hosting or your own server =
+
+On shared hosting, matching blocklist requests receive an HTTP 403 response from WordPress. No server administration access is needed. On your own server, the optional Witen Warden agent can enforce IP blocks at the firewall, before blocked traffic reaches PHP.
+
+**Get started:** install Witen Blocker and open **Witen > Settings**. Local protection needs no account.
+
+[Setup guide](https://www.witenlabs.com/docs/wordpress) | [Witen plans](https://www.witenlabs.com/pricing) | [Support](https://wordpress.org/support/plugin/witen-blocker/)
 
 == Installation ==
 
-1. Upload the ZIP through **Plugins > Add New Plugin > Upload Plugin** and activate it.
-2. Open **Witen > Settings** to configure local protection.
-3. For hosted intelligence, create a [Witen account](https://witenlabs.com), add a WordPress site under **Protected Assets**, and save its one-time setup token in Witen settings after reviewing the service terms and privacy policy.
-4. Let background maintenance connect, then check connection and blocklist status. Review trusted addresses and bot policies.
+1. Open **Plugins > Add New Plugin**, search for **Witen Blocker**, and install and activate it. You can also upload the plugin ZIP.
+2. Open **Witen > Settings**. Review login protection, bot policies, and trusted addresses. Set up two-factor authentication in your user profile if you want to use it.
+3. To add shared intelligence, create a [Witen account](https://www.witenlabs.com), add a WordPress site under **Protected Assets**, and enter its one-time setup token in Witen settings. Review the terms and privacy information before connecting.
+4. Check the connection and blocklist status after background maintenance runs.
 
-Alternatively, set `WITEN_ENROLLMENT_TOKEN` in `wp-config.php` and remove it after enrollment. `WITEN_COLLECTOR_URL` overrides the hosted collector if you operate another one.
-
-**Connecting through Warden**
-
-Set `WITEN_SOCKET_PATH` in `wp-config.php` and grant the PHP user socket access. This explicitly authorizes event sharing with Warden, which controls onward delivery. Automatic socket detection no longer enables sharing.
-
-For Warden 0.1.18 and later, register the site's reporting ID and PHP Unix user with `warden callers add`. Store its credential outside the web root, owned by the PHP user with mode 0600:
-
-    define( 'WITEN_SOCKET_PATH', '/run/witen/warden-ingest.sock' );
-    define( 'WITEN_WARDEN_CREDENTIAL_FILE', '/private/path/warden-caller.token' );
-
-Register credentials before upgrading Warden and check connection status. Multisite uses `WITEN_WARDEN_CREDENTIAL_FILES` to map blog IDs to separate files; unlisted blogs inherit no credential. Untrusted installations need separate Unix users for security isolation.
+See the [setup guide](https://www.witenlabs.com/docs/wordpress) for configuration constants and Warden socket credentials.
 
 == Frequently Asked Questions ==
 
-= Do I need an account or my own server? =
+= What can I use without an account? =
 
-Local login, two-factor, comment, bot, file-integrity, and bundled malware checks, plus the .htaccess editor, need no account. Hosted intelligence needs outbound HTTPS. Warden requires server administration access.
-
-= What happens during a service outage? =
-
-Cached intelligence remains usable until expiry. Reports queue for background retries within the limits below. Socket mode does not fall back to a direct collector connection.
+Login limits, two-factor authentication, comment spam checks, bot controls, file-integrity checks, bundled malware checks, and the .htaccess editor. Connecting to Witen adds hosted intelligence and reporting; it is optional.
 
 = Will it slow down my site? =
 
-Checks use local data; synchronization and scans run in the background. The plugin still adds work to requests. Traffic-driven WordPress cron can delay jobs on quiet sites. Warden can block traffic before PHP runs.
+Request checks use local data; updates, reporting, and scans run in background jobs. Both use server resources. On quiet sites, WordPress cron may wait for a visitor before running jobs.
 
-= What about legitimate bots? =
+= Can I use it alongside another security plugin? =
 
-Known Bots uses User-Agent and IP information. Choose individual bots to allow or block, or allowlist trusted IPs.
+Check for overlapping two-factor, login, bot, and .htaccess settings. Test your login and site after changes. Keep WordPress, themes, and plugins updated, and maintain a backup.
+
+= Does a scan finding mean my site is hacked? =
+
+Not necessarily. A changed file or suspicious pattern needs review; legitimate customizations can produce findings. Witen helps identify files to investigate. It does not automatically clean an infected site.
+
+= What happens if Witen is unavailable? =
+
+Local protection continues. Cached intelligence is usable until it expires, and reports queue for background retries within the limits below. Warden socket mode does not fall back to a direct collector connection.
 
 = Does it support multisite? =
 
-Each site has separate settings, connections, logs, and jobs, initialized on its first request after network activation. The main site's network administrator manages shared .htaccess. Accounts and two-factor enrollment are network-wide. Deactivation clears jobs and preserves settings.
-
-= How do updates work? =
-
-After publication, WordPress.org handles updates. Settings and credentials are preserved; each site applies database and scheduling changes when the plugin next loads.
+Yes. Each site has its own settings, connection, logs, and jobs, initialized on its first request. The main site's network administrator controls shared .htaccess. User accounts and two-factor enrollment are network-wide. Warden needs a separate caller credential for each site.
 
 == External Services ==
 
-**Witen Collector** — `https://collector.witenlabs.com`, or your configured collector.
+= Witen Collector =
 
-Enrollment exchanges a setup token and installation identity for a credential. Background requests send events and inventory and retrieve blocklists, bot identities, signed malware catalogs, service availability, network statistics, Tor exit nodes, account allowlists, and threat-feed profiles. Profile changes send the selection and sensor identity. Manual IP lookups send the queried address for network/ASN information. Decision receipts send the IP, matched rule or policy, outcome, request context, and sensor identity. Event fields, retention, and consent are detailed below.
+Connected features use `https://collector.witenlabs.com`. Enrollment exchanges your setup token and installation identity for a credential. Witen processes shared reports to identify distributed attacks and provide threat intelligence.
 
-Malware samples are off by default. `WITEN_SEND_MALWARE_SAMPLES` set to boolean `true` in `wp-config.php` permits bounded file-content uploads. Scanning does not require them.
+Background sync sends events and site details (listed below) and retrieves blocklists, bot identities, signed malware catalogs, Tor exit nodes, allowlists, service status, network statistics, and feed profiles. Profile changes send your selection and site identifier; IP lookups send the queried address. Block reports include the IP, rule, outcome, request context, and site identifier.
 
-Off-site .htaccess backups are off by default. Enabling them permits uploads and background restores requested in the customer dashboard. Files are encrypted to the collector's public key, with checksum and size sent alongside. Witen can decrypt them for restores and keeps 10 versions. Restores validate downloaded content, create a local backup, and report results. Disabling backups stops uploads and remote restores; local editing and backups remain available.
+* **Malware samples:** off by default. Setting `WITEN_SEND_MALWARE_SAMPLES` to boolean `true` in `wp-config.php` permits file-content uploads. Scans do not require them.
+* **Off-site .htaccess backups:** off by default. Enabling them permits encrypted file uploads, with checksum and size, and dashboard-requested restores. Witen can decrypt the files and keeps 10 versions. Restores validate content, make a local backup, and report results. Disabling the option stops uploads and remote restores; local backups remain available.
 
-[Witen terms](https://witenlabs.com/terms) | [Witen privacy policy](https://witenlabs.com/privacy). Other collector operators set their own policies. In socket mode, these events go to local Warden; its configuration determines onward transmission.
+[Witen terms](https://witenlabs.com/terms) | [Witen privacy policy](https://witenlabs.com/privacy)
 
-**Cloudflare IP Lists** — `https://www.cloudflare.com/ips-v4/` and `https://www.cloudflare.com/ips-v6/`.
+`WITEN_COLLECTOR_URL` selects another collector if you operate one; its operator's policies apply. Explicitly configuring `WITEN_SOCKET_PATH` authorizes sharing with local Warden, whose configuration controls onward delivery. Detecting a socket alone does not enable sharing.
 
-Enrolled installations refresh proxy ranges during background maintenance to interpret forwarded client addresses safely. Offline installations use bundled ranges. Requests contain ordinary HTTPS network metadata, with no WordPress visitor events or account data. [Cloudflare terms](https://www.cloudflare.com/website-terms/) | [Cloudflare privacy policy](https://www.cloudflare.com/privacypolicy/).
+= Cloudflare proxy ranges =
 
-**WordPress.org Core Checksums** — `https://api.wordpress.org/core/checksums/1.0/`.
+Enrolled sites refresh `https://www.cloudflare.com/ips-v4/` and `https://www.cloudflare.com/ips-v6/` during background maintenance to recognize trusted proxies. Offline sites use bundled ranges. Requests send ordinary HTTPS network metadata, not WordPress visitor events or account data.
 
-Integrity scans request official core hashes using the installed WordPress version and locale, plus ordinary HTTPS network metadata. No visitor events, account data, or site content is sent. [WordPress.org privacy policy](https://wordpress.org/about/privacy/).
+[Cloudflare terms](https://www.cloudflare.com/website-terms/) | [Cloudflare privacy policy](https://www.cloudflare.com/privacypolicy/)
 
-The plugin does not remotely load executable code or frontend assets. `includes/bot-identities.json` is local CC0-1.0 crawler data with adjacent license and provenance files. Website links and hostname patterns do not trigger requests or live crawler DNS checks. The configured DNS resolver receives collector hostname queries and the server address. Background jobs and Apache rule checks call the site's own WordPress URLs.
+= WordPress.org core checksums =
 
-`includes/malware-catalog-public-key.txt` holds the public Ed25519 verification key; the private key is not shipped. Failed catalog updates retain the last verified copy.
+Integrity scans request official hashes from `https://api.wordpress.org/core/checksums/1.0/`, sending your WordPress version, locale, and ordinary HTTPS network metadata. No visitor events, account data, or site content is sent.
+
+[WordPress.org privacy policy](https://wordpress.org/about/privacy/)
+
+The plugin does not remotely load executable code or frontend assets. Bundled bot references cause no remote requests or crawler DNS lookups. Collector connections use your DNS resolver. Background jobs and Apache rule checks call your own WordPress URLs.
 
 == Privacy Policy ==
 
-Events are shared only after enrollment or explicit `WITEN_SOCKET_PATH` configuration. Earlier events stay local and are never queued or uploaded retroactively. Connected threat intelligence requires sharing; use offline mode or deactivate the plugin to stop it.
+Events stay local until enrollment or explicit Warden socket configuration. Earlier events are never uploaded retroactively. Connected intelligence requires event sharing; use offline mode or deactivate to stop it.
 
-**Data sent**
+**What is shared:** IP addresses; successful and failed logins; XML-RPC, comment, registration, and 404 events; request URLs, methods, User-Agent strings, referrers, and query information; and attempted usernames, which may be email addresses. Installation reports include site name and URL, WordPress/PHP/plugin versions, and a random installation identifier. An observed IP is not necessarily an attacker. Reports help identify distributed attacks, relate failed logins to later successful ones, and maintain blocklists.
 
-Security observations can include IP addresses; login failures and successes; XML-RPC calls; comment, registration, and 404 events; request URIs, methods, User-Agent strings, referrers, and query information; and attempted usernames, which may be email addresses. Installation inventory includes site name and URL, WordPress/PHP/plugin versions, and a random UUIDv7 identifier. An observed IP is not necessarily an attacker. The collector uses these reports to identify distributed attacks, correlate repeated failed logins with later successful ones, and maintain shared blocklists.
+Event reports exclude form bodies, post content, comment text, password fields, cookies, and session data. URLs and metadata can contain personal data. File samples and .htaccess backups are separate options, described above. `WITEN_NO_TELEMETRY` stops daily installation reports, but not connected security-event sharing.
 
-Event reports exclude form bodies, post content, comment text, password fields, cookies, and session data. URLs and metadata can contain personal data; keep secrets out of URLs and logs. Separately enabled samples contain file content; off-site backups contain .htaccess content.
+**Local storage:** the delivery queue holds up to 500 events for seven days. Witen also keeps the latest 100 dashboard events and blocks, block and allow lists, and health counters. Rejected events and block-decision reports have separate diagnostic queues, each limited to 100 records or 1 MiB. Older records are removed at the limit; diagnostics otherwise remain until uninstall.
 
-**Retention and removal**
-
-Collector retention and deletion follow that operator's published policy. Locally, the delivery queue holds at most 500 events for seven days. The plugin also keeps the latest 100 dashboard events and blocks, block and allow lists, and health counters. Rejected events and decision receipts are stored for diagnosis, limited to 100 records or 1 MiB per queue, with older records removed at the limit. These diagnostic records remain until replaced or uninstalled.
-
-Uninstall removes Witen options, transients, scheduled actions, and database tables. Request collector-side deletion from its operator. `WITEN_NO_TELEMETRY` stops daily inventory reporting, but not connected security-event sharing.
+Deactivation preserves settings. Uninstall removes Witen options, transients, scheduled actions, and database tables. Collector retention follows its operator's privacy policy; request collector-side deletion from that operator.
 
 == Changelog ==
 
-= 0.6.46 =
-* Clarify setup instructions, service disclosures, and the plugin directory description.
+= 0.6.47 =
+* Block page-template traversal attempts (CVE-2026-87902) before WordPress selects a template.
+* Rewrite the directory description around protection, setup, and everyday use.
 
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
 
-= 0.6.46 =
-Updates the documentation. For Warden 0.1.18 or later, register a separate caller credential for each site before upgrading.
+= 0.6.47 =
+Adds local protection for page-template traversal. Update WordPress core to 7.1.2 or the patched release for your branch as well.

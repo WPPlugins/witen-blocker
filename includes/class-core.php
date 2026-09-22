@@ -108,7 +108,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.46';
+	const PLUGIN_VERSION     = '0.6.47';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     const BACKGROUND_HOOK    = 'witen_background_maintenance';
@@ -248,6 +248,10 @@ class Witen_Core {
 		add_action( 'admin_init',      [ 'Witen_Privacy', 'register' ], 10 );
 		add_action( 'query_vars',      [ $this, 'add_login_query_vars' ] );
 		add_action( 'template_redirect', [ $this, 'maybe_serve_login' ], 1 );
+		// Inspect resolved GET, POST and rewrite query variables before templates
+		// can be selected. This local protection does not require enrollment.
+		add_action( 'parse_request', [ $this, 'maybe_block_template_traversal' ], 0 );
+		add_action( 'template_redirect', [ $this, 'maybe_block_template_traversal' ], 0 );
 		add_action( 'site_url',        [ $this, 'filter_login_url' ], 10, 4 );
 		add_action( 'network_site_url', [ $this, 'filter_login_url' ], 10, 4 );
 		add_action( 'wp_redirect',     [ $this, 'filter_login_redirect' ], 10, 2 );
@@ -1305,9 +1309,27 @@ class Witen_Core {
 		if ( $this->is_collector_ip_protected( $ip ) ) {
 			return;
 		}
+        $this->deny_request( $ip, $reason );
+    }
+
+    /** Reject this request without installing an IP ban or resolving a host. */
+    private function deny_request( string $ip, string $reason ): void {
         status_header( 403 );
         $this->log_block( $ip, $reason );
         wp_die( 'Access denied', 'Blocked', [ 'response' => 403 ] );
+    }
+
+    /** Stop page-template traversal before WordPress can include a local file. */
+    public function maybe_block_template_traversal( $wp = null ): void {
+        $page_name = is_object( $wp ) && isset( $wp->query_vars ) && is_array( $wp->query_vars )
+            ? ( $wp->query_vars['pagename'] ?? '' )
+            : get_query_var( 'pagename', '' );
+        if ( Witen_Request_Classifier::is_template_traversal( $page_name ) ) {
+            $ip = $this->get_client_ip();
+            if ( ! $this->is_localhost( $ip ) ) {
+                $this->deny_request( $ip, Witen_Request_Classifier::TEMPLATE_TRAVERSAL_REASON );
+            }
+        }
     }
 
     /** Block a narrow, known exploit route before WordPress dispatches REST. */
@@ -1388,6 +1410,14 @@ class Witen_Core {
             'block_reason' => $reason,
             'status_code' => 403,
             'outcome' => \Witen\ReportedOutcome::denied( 'wordpress' ),
+            'classifier_hits' => $reason === Witen_Request_Classifier::TEMPLATE_TRAVERSAL_REASON ? [ [
+                'classifier' => 'wordpress_template_traversal',
+                'confidence' => 1.0,
+                'attributes' => [
+                    'cve' => 'CVE-2026-87902',
+                    'signal' => 'template_path_traversal_attempt',
+                ],
+            ] ] : [],
         ] );
 		$this->queue_decision_receipt( $ip, $reason, $now );
 

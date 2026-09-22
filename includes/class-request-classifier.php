@@ -9,6 +9,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 final class Witen_Request_Classifier {
     public const BATCH_EXPLOIT_REASON = 'wordpress_batch_endpoint_exploit';
+    public const TEMPLATE_TRAVERSAL_REASON = 'wordpress_template_path_traversal';
+
+    /** Inspect a resolved WordPress query variable before template selection. */
+    public static function is_template_traversal( $page_name ): bool {
+        return \Witen\Security\RequestClassifier::isWordPressTemplateTraversal( $page_name );
+    }
 
     /** Return the wire category for a suspicious 404 request, if any. */
     public static function not_found_probe_category( string $uri ): ?string {

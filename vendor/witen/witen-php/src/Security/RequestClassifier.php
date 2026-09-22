@@ -5,6 +5,33 @@ namespace Witen\Security;
 
 final class RequestClassifier
 {
+    /**
+     * Detect parent-directory segments in a WordPress pagename query variable.
+     *
+     * WordPress decodes this value again when selecting page templates. Inspect
+     * the original and two decoded forms, including Windows path separators.
+     * The caller supplies WordPress's resolved value, not arbitrary form text.
+     * This identifies an attempt; it does not establish successful exploitation.
+     */
+    public static function isWordPressTemplateTraversal(mixed $pageName): bool
+    {
+        if (!is_string($pageName) || $pageName === '' || strlen($pageName) > 65536) {
+            return false;
+        }
+        for ($pass = 0; $pass < 3; $pass++) {
+            $path = str_replace('\\', '/', $pageName);
+            if (preg_match('#(?:^|/)\.\.[. ]*(?:/|$)#', $path) === 1) {
+                return true;
+            }
+            $decoded = urldecode($pageName);
+            if ($decoded === $pageName) {
+                break;
+            }
+            $pageName = $decoded;
+        }
+        return false;
+    }
+
     /** @param list<string> $nativeStacks */
     public function __construct(private readonly array $nativeStacks = []) {}
 
