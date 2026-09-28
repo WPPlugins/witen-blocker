@@ -1,5 +1,11 @@
 === Witen Blocker Changelog ===
 
+= 0.6.48 =
+* Block malicious URLs injected into comment author names, including Breeze Cache exploit probes (CVE-2026-3844).
+* Apply the check to both the comment form and REST submissions before a comment is stored.
+* Keep detected comment spam in the spam folder when WordPress calculates its approval status.
+* Record spam after a comment is saved, without duplicate reports or counting failed submissions.
+
 = 0.6.47 =
 * Block page-template traversal attempts (CVE-2026-87902) before template selection, including encoded values and POST parameters.
 * Reject these requests locally without depending on Collector DNS or installing an IP ban.

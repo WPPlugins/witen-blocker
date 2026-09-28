@@ -4,7 +4,7 @@ Tags: security, firewall, blocklist, brute-force, spam
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.47
+Stable tag: 0.6.48
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -124,13 +124,13 @@ Deactivation preserves settings. Uninstall removes Witen options, transients, sc
 
 == Changelog ==
 
-= 0.6.47 =
-* Block page-template traversal attempts (CVE-2026-87902) before WordPress selects a template.
-* Rewrite the directory description around protection, setup, and everyday use.
+= 0.6.48 =
+* Block avatar URL injection in comment authors, including REST submissions (Breeze Cache CVE-2026-3844).
+* Preserve spam decisions and prevent premature or duplicate reports.
 
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
 
-= 0.6.47 =
-Adds local protection for page-template traversal. Update WordPress core to 7.1.2 or the patched release for your branch as well.
+= 0.6.48 =
+Fixes comment exploit detection and spam moderation.

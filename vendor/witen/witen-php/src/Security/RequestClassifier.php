@@ -6,6 +6,22 @@ namespace Witen\Security;
 final class RequestClassifier
 {
     /**
+     * Detect an injected remote image attribute in a WordPress comment author.
+     *
+     * CVE-2026-3844 abuses Breeze's avatar HTML parser: author text becomes an
+     * alt attribute, then src/srcset text inside it is mistaken for an image URL.
+     * Inspect only the decoded author field, never ordinary comment content.
+     * No URL is fetched and neither a particular host nor filename is required.
+     */
+    public static function isWordPressCommentAvatarInjection(mixed $author): bool
+    {
+        if (!is_string($author) || $author === '') {
+            return false;
+        }
+        return preg_match('~src(?:set)?\\s*=\\s*[\x22\x27]?(?:https?:)?//[^\\s\x22\x27<>]+~i', $author) === 1;
+    }
+
+    /**
      * Detect parent-directory segments in a WordPress pagename query variable.
      *
      * WordPress decodes this value again when selecting page templates. Inspect

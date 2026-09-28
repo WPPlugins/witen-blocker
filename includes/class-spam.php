@@ -43,7 +43,8 @@ class Witen_Spam {
         add_action( 'comment_form', [ __CLASS__, 'inject_timestamp_field' ], 10 );
 
         // Check submissions for spam.
-        add_filter( 'preprocess_comment', [ __CLASS__, 'check_comment' ], 1 );
+        add_filter( 'pre_comment_approved', [ __CLASS__, 'check_approval' ], 10, 2 );
+        add_action( 'comment_post', [ __CLASS__, 'on_comment_post' ], 10, 3 );
     }
 
     // ----------------------------------------------------------------
@@ -84,43 +85,54 @@ class Witen_Spam {
     /**
      * Check a comment submission for spam signals.
      *
-     * Hooked to 'preprocess_comment' filter at priority 1.
-     * If spam is detected, the comment is marked as spam and events
-     * are reported to the collector.
+     * Pure helper retained for callers inspecting a comment before submission.
+     * WordPress recomputes approval after preprocess_comment, so enforcement
+     * uses pre_comment_approved and reporting waits for successful insertion.
      *
      * @param array $comment_data The comment data array.
      * @return array Modified comment data.
      */
     public static function check_comment( array $comment_data ): array {
-        $blocked = false;
-        $reasons = [];
+        if ( self::get_reasons() !== [] ) {
+            $comment_data['comment_approved'] = 'spam';
+        }
+        return $comment_data;
+    }
 
-        // Honeypot check.
+    /** Return the local form checks that matched this submission. */
+    public static function get_reasons(): array {
+        $reasons = [];
         if ( self::is_honeypot_filled() ) {
-            $blocked  = true;
             $reasons[] = 'honeypot';
         }
-
-        // Timestamp check.
         if ( ! self::has_valid_timestamp() ) {
-            $blocked  = true;
             $reasons[] = 'js_timestamp';
         }
+        return $reasons;
+    }
 
-        if ( ! $blocked ) {
-            return $comment_data;
+    /** Keep WordPress errors and existing spam/trash decisions intact. */
+    public static function check_approval( $approved, array $comment_data ) {
+        if ( is_wp_error( $approved ) || in_array( $approved, [ 'spam', 'trash' ], true ) ) {
+            return $approved;
         }
+        return self::get_reasons() !== [] ? 'spam' : $approved;
+    }
 
-        // Mark as spam.
-        $comment_data['comment_approved'] = 'spam';
+    /** Record confirmed spam only after WordPress has stored the comment. */
+    public static function on_comment_post( $comment_id, $approved, array $comment_data ): void {
+        $reasons = self::get_reasons();
+        if ( $approved !== 'spam' || $reasons === [] ) {
+            return;
+        }
 
         // Report to collector.
         $core = self::get_core();
         if ( $core !== null ) {
-            $ip = $comment_data['comment_author_IP'] ?? wp_get_remote_address();
+            $ip = $core->get_client_ip();
             $ua = isset( $_SERVER['HTTP_USER_AGENT'] ) ? sanitize_text_field( wp_unslash( $_SERVER['HTTP_USER_AGENT'] ) ) : '';
             $core->buffer_event( [
-                'source'       => 'wordpress',
+                'source'       => 'wordpress-plugin',
                 'category'     => 'http_comment_spam',
                 'ip'           => $ip,
                 'user_agent'   => $ua,
@@ -137,12 +149,11 @@ class Witen_Spam {
                 [
                     'severity' => 'info',
                     'reasons'  => $reasons,
+                    'comment_id' => $comment_id,
                     'ip'       => $comment_data['comment_author_IP'] ?? '',
                 ]
             );
         }
-
-        return $comment_data;
     }
 
     // ----------------------------------------------------------------
@@ -173,8 +184,7 @@ class Witen_Spam {
         // phpcs:ignore WordPress.Security.NonceVerification.Missing
         $raw = isset( $_POST[ self::TIMESTAMP_FIELD ] ) ? sanitize_text_field( wp_unslash( $_POST[ self::TIMESTAMP_FIELD ] ) ) : '';
         if ( $raw === '' ) {
-            // No JS timestamp at all — likely a bot with JS disabled.
-            // Still allow through; honeypot is the stronger signal.
+            // JavaScript may be disabled or unavailable for a real visitor.
             return true;
         }
 

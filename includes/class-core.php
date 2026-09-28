@@ -108,7 +108,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.47';
+	const PLUGIN_VERSION     = '0.6.48';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     const BACKGROUND_HOOK    = 'witen_background_maintenance';
@@ -252,6 +252,8 @@ class Witen_Core {
 		// can be selected. This local protection does not require enrollment.
 		add_action( 'parse_request', [ $this, 'maybe_block_template_traversal' ], 0 );
 		add_action( 'template_redirect', [ $this, 'maybe_block_template_traversal' ], 0 );
+		add_filter( 'preprocess_comment', [ $this, 'maybe_block_comment_avatar_injection' ], 0 );
+		add_filter( 'rest_pre_insert_comment', [ $this, 'maybe_block_rest_comment_avatar_injection' ], 0 );
 		add_action( 'site_url',        [ $this, 'filter_login_url' ], 10, 4 );
 		add_action( 'network_site_url', [ $this, 'filter_login_url' ], 10, 4 );
 		add_action( 'wp_redirect',     [ $this, 'filter_login_redirect' ], 10, 2 );
@@ -1332,6 +1334,31 @@ class Witen_Core {
         }
     }
 
+    /** Reject avatar URL injection before a comment can be stored or rendered. */
+    public function maybe_block_comment_avatar_injection( array $comment_data ): array {
+        if ( Witen_Request_Classifier::is_comment_avatar_injection( $comment_data['comment_author'] ?? '' ) ) {
+            $ip = $this->get_client_ip();
+            if ( ! $this->is_localhost( $ip ) ) {
+                $this->deny_request( $ip, Witen_Request_Classifier::COMMENT_AVATAR_INJECTION_REASON );
+            }
+        }
+        return $comment_data;
+    }
+
+    /** REST inserts comments directly and bypasses preprocess_comment. */
+    public function maybe_block_rest_comment_avatar_injection( $prepared_comment ) {
+        if ( is_array( $prepared_comment )
+            && Witen_Request_Classifier::is_comment_avatar_injection( $prepared_comment['comment_author'] ?? '' )
+        ) {
+            $ip = $this->get_client_ip();
+            if ( ! $this->is_localhost( $ip ) ) {
+                $this->log_block( $ip, Witen_Request_Classifier::COMMENT_AVATAR_INJECTION_REASON );
+                return new WP_Error( 'witen_comment_avatar_injection', __( 'Access denied.', 'witen-blocker' ), [ 'status' => 403 ] );
+            }
+        }
+        return $prepared_comment;
+    }
+
     /** Block a narrow, known exploit route before WordPress dispatches REST. */
     public function maybe_block_request_attack() {
         if ( $this->is_localhost( $this->get_client_ip() ) ) {
@@ -1417,7 +1444,14 @@ class Witen_Core {
                     'cve' => 'CVE-2026-87902',
                     'signal' => 'template_path_traversal_attempt',
                 ],
-            ] ] : [],
+            ] ] : ( $reason === Witen_Request_Classifier::COMMENT_AVATAR_INJECTION_REASON ? [ [
+                'classifier' => 'wordpress_comment_avatar_injection',
+                'confidence' => 1.0,
+                'attributes' => [
+                    'cve' => 'CVE-2026-3844',
+                    'signal' => 'comment_author_avatar_url_injection',
+                ],
+            ] ] : [] ),
         ] );
 		$this->queue_decision_receipt( $ip, $reason, $now );
 
@@ -1640,6 +1674,10 @@ class Witen_Core {
     }
 
     public function on_comment_post( $comment_id, $approved, $commentdata ) {
+        // The spam hook records our own detections once, after insertion.
+        if ( $approved === 'spam' && Witen_Spam::get_reasons() !== [] ) {
+            return;
+        }
         $category = ( $approved === 'spam' ) ? 'http_comment_spam' : 'http_comment';
         $this->buffer_event( [
             'source'   => 'wordpress-plugin',

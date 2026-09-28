@@ -4,7 +4,7 @@
 
 namespace Composer\Autoload;
 
-class ComposerStaticInit2543159851276547d1fc3f49151fb729
+class ComposerStaticInitb08c5059723f4dbcf6de002aebf50609
 {
     public static $files = array (
         'd8f5087e66b63a509609423fd27d4bc2' => __DIR__ . '/..' . '/witen/witen-php/src/Transport/HttpResponseHeaders.php',
@@ -72,9 +72,9 @@ class ComposerStaticInit2543159851276547d1fc3f49151fb729
     public static function getInitializer(ClassLoader $loader)
     {
         return \Closure::bind(function () use ($loader) {
-            $loader->prefixLengthsPsr4 = ComposerStaticInit2543159851276547d1fc3f49151fb729::$prefixLengthsPsr4;
-            $loader->prefixDirsPsr4 = ComposerStaticInit2543159851276547d1fc3f49151fb729::$prefixDirsPsr4;
-            $loader->classMap = ComposerStaticInit2543159851276547d1fc3f49151fb729::$classMap;
+            $loader->prefixLengthsPsr4 = ComposerStaticInitb08c5059723f4dbcf6de002aebf50609::$prefixLengthsPsr4;
+            $loader->prefixDirsPsr4 = ComposerStaticInitb08c5059723f4dbcf6de002aebf50609::$prefixDirsPsr4;
+            $loader->classMap = ComposerStaticInitb08c5059723f4dbcf6de002aebf50609::$classMap;
 
         }, null, ClassLoader::class);
     }
