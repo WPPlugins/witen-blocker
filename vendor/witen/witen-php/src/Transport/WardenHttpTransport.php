@@ -15,7 +15,7 @@ class WardenHttpTransport extends HttpTransport
             return false;
         }
         $decoded = json_decode($body, true);
-        return is_array($decoded) && ($decoded['api_version'] ?? null) === '1' ? $decoded : false;
+        return is_array($decoded) && ($decoded['schema_version'] ?? null) === '1.0' ? $decoded : false;
     }
 
     /** @param string[] $ips @return array<string, bool>|false */

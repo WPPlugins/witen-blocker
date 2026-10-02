@@ -8,7 +8,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Witen_Login_Defense {
-    /** @param array<string,mixed> $windows @return array{0:array<string,mixed>,1:int} */
+    /**
+     * @param array<string,mixed> $windows
+     * @return array{0:array<string,mixed>,1:int}
+     */
     public function record_failure( array $windows, string $ip, int $now, int $window_seconds ): array {
         $window_seconds = max( 1, $window_seconds );
         $cutoff = $now - $window_seconds;
@@ -21,13 +24,19 @@ final class Witen_Login_Defense {
         return [ $windows, count( $recent ) ];
     }
 
-    /** @param array<string,mixed> $bans @return array<string,mixed> */
+    /**
+     * @param array<string,mixed> $bans
+     * @return array<string,mixed>
+     */
     public function apply_ban( array $bans, string $ip, int $now, int $duration_seconds ): array {
         $bans[ $ip ] = $now + max( 1, $duration_seconds );
         return $bans;
     }
 
-    /** @param array<string,mixed> $bans @return array{0:array<string,mixed>,1:bool,2:bool} */
+    /**
+     * @param array<string,mixed> $bans
+     * @return array{0:array<string,mixed>,1:bool,2:bool}
+     */
     public function check_ban( array $bans, string $ip, int $now ): array {
         if ( ! array_key_exists( $ip, $bans ) ) {
             return [ $bans, false, false ];
@@ -39,7 +48,10 @@ final class Witen_Login_Defense {
         return [ $bans, false, true ];
     }
 
-    /** @param array<string,mixed> $windows @return array<string,mixed> */
+    /**
+     * @param array<string,mixed> $windows
+     * @return array<string,mixed>
+     */
     public function clear_failures( array $windows, string $ip ): array {
         unset( $windows[ $ip ] );
         return $windows;

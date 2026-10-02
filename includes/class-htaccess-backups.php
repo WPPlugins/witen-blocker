@@ -11,8 +11,11 @@ final class Witen_Htaccess_Backups {
     const OPTION_STATUS        = 'witen_htaccess_backup_status';
     const MAX_BYTES            = 262144;
 
+    /** @var string */
     private $collector_url;
+    /** @var string */
     private $credential;
+    /** @var string */
     private $path;
 
     public function __construct( string $collector_url, string $credential, ?string $path = null ) {
@@ -90,10 +93,19 @@ final class Witen_Htaccess_Backups {
             && $this->collector_url !== '' && $this->credential !== '';
     }
 
-    /** @return array<string,mixed>|bool|null */
+    /**
+     * @return array<string,mixed>|bool|null
+     * @param array<string,mixed>|null $payload
+     */
     private function request( string $method, string $path, ?array $payload = null, bool $allow_empty = false ) {
         $args = [ 'timeout'=>15, 'redirection'=>0, 'limit_response_size'=>600000, 'headers'=>[ 'Authorization'=>'Bearer '.$this->credential, 'Accept'=>'application/json' ] ];
-        if ( $method === 'POST' ) { $args['headers']['Content-Type']='application/json'; $args['body']=wp_json_encode( $payload ); $response=wp_remote_post( $this->collector_url.$path, $args ); }
+        if ( $method === 'POST' ) {
+            $body = wp_json_encode( $payload );
+            if ( $body === false ) { return false; }
+            $args['headers']['Content-Type'] = 'application/json';
+            $args['body'] = $body;
+            $response = wp_remote_post( $this->collector_url . $path, $args );
+        }
         else { $response=wp_remote_get( $this->collector_url.$path, $args ); }
         if ( is_wp_error( $response ) ) { return false; }
         $code=(int)wp_remote_retrieve_response_code($response); if($allow_empty&&$code===204){return null;} if($allow_empty&&$code>=200&&$code<300&&wp_remote_retrieve_body($response)===''){return true;} if($code<200||$code>=300){return false;}

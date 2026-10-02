@@ -12,14 +12,20 @@ final class Witen_Request_Classifier {
     public const TEMPLATE_TRAVERSAL_REASON = 'wordpress_template_path_traversal';
     public const COMMENT_AVATAR_INJECTION_REASON = 'wordpress_comment_avatar_injection';
 
-    /** Inspect only the comment author's name, not the comment body or URL. */
+    /**
+     * Inspect only the comment author's name, not the comment body or URL.
+     * @param mixed $author
+     */
     public static function is_comment_avatar_injection( $author ): bool {
         return \Witen\Security\RequestClassifier::isWordPressCommentAvatarInjection(
             is_string( $author ) ? wp_unslash( $author ) : $author
         );
     }
 
-    /** Inspect a resolved WordPress query variable before template selection. */
+    /**
+     * Inspect a resolved WordPress query variable before template selection.
+     * @param mixed $page_name
+     */
     public static function is_template_traversal( $page_name ): bool {
         return \Witen\Security\RequestClassifier::isWordPressTemplateTraversal( $page_name );
     }

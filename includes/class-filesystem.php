@@ -20,6 +20,9 @@ final class Witen_Filesystem {
         return is_string( $path ) ? $path : '';
     }
 
+    /**
+     * @return WP_Filesystem_Base|null
+     */
     private static function instance() {
         global $wp_filesystem;
         if ( ! function_exists( 'WP_Filesystem' ) ) {

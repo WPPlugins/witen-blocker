@@ -54,6 +54,7 @@ final class Witen_Admin_Actions {
      * @param callable(string):void $enable_rule
      * @param callable(string):void $disable_rule
      * @return array{0:string,1:string}
+     * @param list<string> $allowed_rules
      */
     public function update_hardening(
         string $command,
@@ -139,6 +140,9 @@ final class Witen_Admin_Actions {
         return [ 'success', 'Installation validated. Tier: <strong>' . esc_html( $tier ) . '</strong>. Features loaded.' ];
     }
 
+    /**
+     * @param array<string,mixed> $input
+     */
     private function validate_settings_input( array $input ): ?string {
         foreach ( [ 'enrollment_token', 'api_key', 'socket_path', 'site_id', 'sync_interval', 'login_window_sec', 'login_max_failures', 'login_ban_sec', 'asn_enabled' ] as $field ) {
             if ( array_key_exists( $field, $input ) && ! is_string( $input[ $field ] ) ) {
@@ -180,7 +184,10 @@ final class Witen_Admin_Actions {
         return null;
     }
 
-    /** @param array<string,mixed> $states */
+    /**
+     * @param array<string,mixed> $states
+     * @return array{0:string,1:string}
+     */
     public function save_bots( array $states ): array {
         foreach ( $states as $bot_name => $state ) {
             if ( ! is_string( $bot_name ) || ! is_string( $state ) ) {
@@ -269,7 +276,10 @@ final class Witen_Admin_Actions {
         return [ 'error', 'Unsupported bulk action.' ];
     }
 
-    /** @param array<string,mixed> $input @param array<string,string> $fields */
+    /**
+     * @param array<string,mixed> $input
+     * @param array<string,string> $fields
+     */
     private function save_text_options( array $input, array $fields ): void {
         foreach ( $fields as $field => $option ) {
             if ( isset( $input[ $field ] ) && $input[ $field ] !== '' ) {
@@ -280,7 +290,10 @@ final class Witen_Admin_Actions {
         }
     }
 
-    /** @param array<string,mixed> $input @param array<string,string> $fields */
+    /**
+     * @param array<string,mixed> $input
+     * @param array<string,string> $fields
+     */
     private function save_integer_options( array $input, array $fields ): void {
         foreach ( $fields as $field => $option ) {
             if ( isset( $input[ $field ] ) && $input[ $field ] !== '' ) {

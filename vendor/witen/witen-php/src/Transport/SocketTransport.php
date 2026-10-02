@@ -35,7 +35,7 @@ class SocketTransport implements TransportInterface, ResponseMetadata
             return false;
         }
         $decoded = json_decode($body, true);
-        if (!is_array($decoded) || ($decoded['api_version'] ?? null) !== '1') {
+        if (!is_array($decoded) || ($decoded['schema_version'] ?? null) !== '1.0') {
             $this->lastError = 'Malformed Warden capabilities response';
             return false;
         }

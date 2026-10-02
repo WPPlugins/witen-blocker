@@ -170,18 +170,20 @@ $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE meta_key LIKE %s', $wpdb->us
 $htaccess = ABSPATH . '.htaccess';
 if ( file_exists( $htaccess ) && Witen_Filesystem::is_writable( $htaccess ) ) {
     $content = file_get_contents( $htaccess );
-    $content = preg_replace(
-        '/# BEGIN Witen Blocklist.*?# END Witen Blocklist\s*/s',
-        '',
-        $content
-    );
-    $content = preg_replace(
-        '/# BEGIN Witen Hardening.*?# END Witen Hardening\s*/s',
-        '',
-        $content
-    );
-    // phpcs:ignore PluginCheck.CodeAnalysis.WriteFile.ABSPATHDetected -- uninstall removes only this plugin's markers from WordPress's root .htaccess.
-    file_put_contents( $htaccess, $content );
+    if ( is_string( $content ) ) {
+        $content = preg_replace(
+            [
+                '/# BEGIN Witen Blocklist.*?# END Witen Blocklist\s*/s',
+                '/# BEGIN Witen Hardening.*?# END Witen Hardening\s*/s',
+            ],
+            '',
+            $content
+        );
+        if ( $content !== null ) {
+            // phpcs:ignore PluginCheck.CodeAnalysis.WriteFile.ABSPATHDetected -- uninstall removes only this plugin's markers from WordPress's root .htaccess.
+            file_put_contents( $htaccess, $content, LOCK_EX );
+        }
+    }
 }
 
 // Remove backup files.

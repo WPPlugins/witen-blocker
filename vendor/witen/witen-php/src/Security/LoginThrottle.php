@@ -31,9 +31,9 @@ final class LoginThrottle
                 unset($bans[$identity]);
             }
         }
-        if (str_ends_with($category, '_login_success')) {
+        if ($category === 'login_success' || str_ends_with($category, '_login_success')) {
             unset($bans[$key]);
-        } elseif (str_ends_with($category, '_login_failed') && $enabled && $failures >= $limit && !isset($bans[$key]) && count($bans) < 4096) {
+        } elseif (($category === 'login_failed' || str_ends_with($category, '_login_failed')) && $enabled && $failures >= $limit && !isset($bans[$key]) && count($bans) < 4096) {
             // Do not extend an existing ban on each denied request or failure.
             $bans[$key] = $now + $duration;
         }

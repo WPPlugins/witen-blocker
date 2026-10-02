@@ -92,9 +92,24 @@ class LocalSecurityStore
         $this->mutate(function (array &$state) use ($category, $ip, $context): void {
             $settings = $this->settings();
             $this->append($state, $category, $ip, $context);
-            if (!$this->isLoginFailure($category) && !str_ends_with($category, '_login_success')) return;
+            if (!$this->isLoginFailure($category) && $category !== 'login_success' && !str_ends_with($category, '_login_success')) return;
             $key = $this->loginKey($ip, (string) ($settings['privacy_mode'] ?? 'standard'));
-            $failures = $this->countLoginFailures($state, $key, (int) $settings['login_window_seconds']);
+            $now = time();
+            $cutoff = $now - (int) $settings['login_window_seconds'];
+            foreach ($state['login_failures'] as $identity => $timestamps) {
+                $timestamps = is_array($timestamps) ? array_values(array_filter($timestamps, static fn (mixed $timestamp): bool => is_int($timestamp) && $timestamp >= $cutoff && $timestamp <= $now)) : [];
+                if ($timestamps === []) unset($state['login_failures'][$identity]);
+                else $state['login_failures'][$identity] = array_slice($timestamps, -50);
+            }
+            if ($this->isLoginFailure($category)) {
+                if (isset($state['login_failures'][$key]) || count($state['login_failures']) < 4096) {
+                    $state['login_failures'][$key][] = $now;
+                    $state['login_failures'][$key] = array_slice($state['login_failures'][$key], -50);
+                }
+            } else {
+                unset($state['login_failures'][$key]);
+            }
+            $failures = count($state['login_failures'][$key] ?? []);
             \Witen\Security\LoginThrottle::record(
                 $state['login_bans'],
                 $key,
@@ -103,7 +118,7 @@ class LocalSecurityStore
                 (int) $settings['login_failure_limit'],
                 (int) $settings['login_window_seconds'],
                 (bool) $settings['login_defense_enabled'],
-                time(),
+                $now,
             );
         });
     }
@@ -258,12 +273,24 @@ class LocalSecurityStore
 
     private function read(): array
     {
-        $empty = ['version' => 1, 'blocklist' => [], 'allowlist' => [], 'events' => [], 'settings' => [], 'login_bans' => []];
+        $empty = ['version' => 1, 'blocklist' => [], 'allowlist' => [], 'events' => [], 'settings' => [], 'login_bans' => [], 'login_failures' => []];
         if (!is_file($this->path)) return $empty;
         try { $decoded = json_decode((string) file_get_contents($this->path), true, 32, JSON_THROW_ON_ERROR); }
         catch (\Throwable) { return $empty; }
         if (!is_array($decoded)) return $empty;
         $state = array_replace($empty, array_intersect_key($decoded, $empty));
+        // Migrate existing observation history once, before audit-log removal.
+        if (!array_key_exists('login_failures', $decoded) && is_array($state['events'])) {
+            foreach (array_reverse($state['events']) as $event) {
+                if (!is_array($event) || !$this->isLoginFailure((string) ($event['category'] ?? ''))) continue;
+                $key = (string) ($event['ip'] ?? '');
+                $timestamp = $event['timestamp'] ?? null;
+                if ($key === '' || !is_int($timestamp) || $timestamp < time() - 86400 || $timestamp > time()) continue;
+                if (!isset($state['login_failures'][$key]) && count($state['login_failures']) >= 4096) continue;
+                $state['login_failures'][$key][] = $timestamp;
+                $state['login_failures'][$key] = array_slice($state['login_failures'][$key], -50);
+            }
+        }
         foreach (array_keys($empty) as $key) {
             if (!is_array($state[$key]) && $key !== 'version') $state[$key] = $empty[$key];
         }
@@ -294,17 +321,6 @@ class LocalSecurityStore
     private function loginKey(string $ip, string $privacyMode): string
     {
         return $privacyMode === 'minimized' ? 'sha256:' . hash('sha256', (string) inet_pton($ip)) : $ip;
-    }
-
-    private function countLoginFailures(array $state, string $key, int $window): int
-    {
-        $cutoff = time() - $window;
-        $failures = 0;
-        foreach ($state['events'] as $event) {
-            if ((int) ($event['timestamp'] ?? 0) < $cutoff) break;
-            if ($this->isLoginFailure((string) ($event['category'] ?? '')) && hash_equals((string) ($event['ip'] ?? ''), $key)) $failures++;
-        }
-        return $failures;
     }
 
     private function label(string $label): string

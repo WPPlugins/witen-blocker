@@ -42,6 +42,9 @@ class Witen_Admin {
     // Menu
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function register_menu() {
         add_menu_page(
             'Witen',
@@ -117,6 +120,10 @@ class Witen_Admin {
         );
     }
 
+    /**
+     * @return void
+     * @param string $hook
+     */
     public function enqueue_assets( $hook ) {
         if ( $hook !== 'toplevel_page_witen' && ! in_array( $hook, [ 'witen_page_witen-blocked', 'witen_page_witen-allowlist', 'witen_page_witen-settings', 'witen_page_witen-bots', 'witen_page_witen-scan', 'witen_page_witen-htaccess' ], true ) ) {
             return;
@@ -129,6 +136,9 @@ class Witen_Admin {
     // Dashboard
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function render_dashboard() {
         $core = Witen_Core::get_instance();
         $now  = time();
@@ -334,6 +344,9 @@ class Witen_Admin {
     // Form handlers
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function handle_block_ip() {
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
@@ -348,6 +361,9 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_unblock_ip() {
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
@@ -362,6 +378,9 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_allowlist_ip() {
         // Handle both GET (from blocked IPs page link) and POST (from form)
         $request_method = isset( $_SERVER['REQUEST_METHOD'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_METHOD'] ) ) : 'GET';
@@ -392,6 +411,9 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_unallowlist_ip() {
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
@@ -406,6 +428,9 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_bulk_action() {
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
@@ -421,10 +446,13 @@ class Witen_Admin {
 
         set_transient( 'witen_admin_notice', ( new Witen_Admin_Actions() )->bulk( $core, $action, $context, $ips ), 30 );
 
-        wp_safe_redirect( wp_get_referer() );
+        wp_safe_redirect( wp_get_referer() ?: admin_url( 'admin.php?page=' . self::MENU_SLUG ) );
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_save_settings() {
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
@@ -469,6 +497,11 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @param string $collector_url
+     * @param string $api_key
+     * @return array<string,mixed>|null
+     */
     private function validate_api_key( $collector_url, $api_key ) {
         $url = rtrim( $collector_url, '/' ) . '/api/v1/features';
         $response = wp_remote_get( $url, [
@@ -492,6 +525,9 @@ class Witen_Admin {
     // Notice helper
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     private function render_notice() {
         $notice = get_transient( 'witen_admin_notice' );
         if ( ! $notice ) {
@@ -528,6 +564,10 @@ class Witen_Admin {
     /**
      * Resolve a login window config value: admin option override takes
      * precedence over wp-config constant, which takes precedence over default.
+     * @param string $constant_name
+     * @param string $option_suffix
+     * @param int $default
+     * @return int
      */
     private function get_login_window_option( $constant_name, $option_suffix, $default ) {
         $override = get_option( 'witen_' . $option_suffix . '_override', null );
@@ -546,7 +586,7 @@ class Witen_Admin {
      *
      * @param Witen_Core $core
      * @param string     $ip
-     * @return array|null
+     * @return array<string,mixed>|null
      */
     private function fetch_asn_data( $core, string $ip ): ?array {
         $collector_url = $core->get_collector_url();
@@ -586,6 +626,9 @@ class Witen_Admin {
     // Bots page
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function render_bots() {
         if ( ! class_exists( 'Witen_Bots' ) ) {
             echo '<div class="wrap"><p>Bot management requires Witen Core to be active.</p></div>';
@@ -661,7 +704,7 @@ class Witen_Admin {
                                 <td>
                                     <strong><?php echo esc_html( $bot_name ); ?></strong>
                                     <?php if ( ! empty( $info['website'] ) ) : ?>
-                                        <br><small><a href="<?php echo esc_url( $info['website'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( wp_parse_url( $info['website'], PHP_URL_HOST ) ); ?></a></small>
+                                        <br><small><a href="<?php echo esc_url( $info['website'] ); ?>" target="_blank" rel="noopener"><?php echo esc_html( wp_parse_url( $info['website'], PHP_URL_HOST ) ?? '' ); ?></a></small>
                                     <?php endif; ?>
                                 </td>
                                 <td>
@@ -696,6 +739,9 @@ class Witen_Admin {
     // Settings
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function render_settings() {
         $dev_mode      = defined( 'WITEN_DEV_MODE' ) && WITEN_DEV_MODE;
         $core          = Witen_Core::get_instance();
@@ -832,9 +878,9 @@ class Witen_Admin {
                     </table>
                     <h3 style="margin-top: 24px;">Local Enforcement</h3>
                     <table class="form-table">
-                        <tr><th scope="row"><label for="witen_login_window_sec">Window Duration (s)</label></th><td><input type="number" id="witen_login_window_sec" name="login_window_sec" value="<?php echo esc_attr( $login_window_sec ); ?>" min="0" max="86400" style="width: 120px;"></td></tr>
-                        <tr><th scope="row"><label for="witen_login_max_failures">Max Failures</label></th><td><input type="number" id="witen_login_max_failures" name="login_max_failures" value="<?php echo esc_attr( $login_max_failures ); ?>" min="1" max="100" style="width: 80px;"></td></tr>
-                        <tr><th scope="row"><label for="witen_login_ban_sec">Ban Duration (s)</label></th><td><input type="number" id="witen_login_ban_sec" name="login_ban_sec" value="<?php echo esc_attr( $login_ban_sec ); ?>" min="0" max="864000" style="width: 120px;"></td></tr>
+                        <tr><th scope="row"><label for="witen_login_window_sec">Window Duration (s)</label></th><td><input type="number" id="witen_login_window_sec" name="login_window_sec" value="<?php echo esc_attr( (string) $login_window_sec ); ?>" min="0" max="86400" style="width: 120px;"></td></tr>
+                        <tr><th scope="row"><label for="witen_login_max_failures">Max Failures</label></th><td><input type="number" id="witen_login_max_failures" name="login_max_failures" value="<?php echo esc_attr( (string) $login_max_failures ); ?>" min="1" max="100" style="width: 80px;"></td></tr>
+                        <tr><th scope="row"><label for="witen_login_ban_sec">Ban Duration (s)</label></th><td><input type="number" id="witen_login_ban_sec" name="login_ban_sec" value="<?php echo esc_attr( (string) $login_ban_sec ); ?>" min="0" max="864000" style="width: 120px;"></td></tr>
                     </table>
                     <p class="submit"><button type="submit" class="button button-primary">Save Settings</button></p>
                 </form>
@@ -851,9 +897,9 @@ class Witen_Admin {
                     <tr><td><code>WITEN_SOCKET_PATH</code></td><td><?php echo esc_html( $socket_path ); ?></td><td><?php echo defined( 'WITEN_SOCKET_PATH' ) ? 'wp-config.php' : 'default'; ?></td><td>Warden socket path</td></tr>
                     <tr><td><code>WITEN_SITE_ID</code></td><td><?php echo esc_html( $site_id ); ?></td><td><?php echo defined( 'WITEN_SITE_ID' ) ? 'wp-config.php' : 'generated installation identity'; ?></td><td>Collector asset identity</td></tr>
                     <tr><td><code>WITEN_SYNC_INTERVAL</code></td><td><?php echo (int) $sync_interval; ?>s</td><td>Blocklist sync interval</td></tr>
-                    <tr><td><code>WITEN_LOGIN_WINDOW_SEC</code></td><td><?php echo esc_html( $login_window_sec ); ?>s</td><td>Login failure window</td></tr>
-                    <tr><td><code>WITEN_LOGIN_MAX_FAILURES</code></td><td><?php echo esc_html( $login_max_failures ); ?></td><td>Failures before ban</td></tr>
-                    <tr><td><code>WITEN_LOGIN_BAN_SEC</code></td><td><?php echo esc_html( $login_ban_sec ); ?>s</td><td>Ban duration</td></tr>
+                    <tr><td><code>WITEN_LOGIN_WINDOW_SEC</code></td><td><?php echo esc_html( (string) $login_window_sec ); ?>s</td><td>Login failure window</td></tr>
+                    <tr><td><code>WITEN_LOGIN_MAX_FAILURES</code></td><td><?php echo esc_html( (string) $login_max_failures ); ?></td><td>Failures before ban</td></tr>
+                    <tr><td><code>WITEN_LOGIN_BAN_SEC</code></td><td><?php echo esc_html( (string) $login_ban_sec ); ?>s</td><td>Ban duration</td></tr>
                     <tr><td><code>WITEN_SEND_MALWARE_SAMPLES</code></td><td><?php echo ( defined( 'WITEN_SEND_MALWARE_SAMPLES' ) && WITEN_SEND_MALWARE_SAMPLES === true ) ? '<span class="witen-badge witen-badge-safe">enabled</span>' : '<em>not set</em>'; ?></td><td>Explicitly permit uploads of up to 32 KiB from high-confidence files</td></tr>
                     <tr><td><code>WITEN_DEV_MODE</code></td><td><?php echo $dev_mode ? '<span class="witen-badge witen-badge-danger">active</span>' : '<em>not set</em>'; ?></td><td>Enable dev mode overrides</td></tr>
                 </tbody></table>
@@ -866,6 +912,9 @@ class Witen_Admin {
     // Blocked IPs
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function render_blocked_ips() {
         $core = Witen_Core::get_instance();
         $ips  = $core->get_blocked_ip_entries();
@@ -918,7 +967,7 @@ class Witen_Admin {
                     <table class="witen-table"><thead><tr><th style="width: 30px;"><input type="checkbox" id="witen-select-all"></th><th>IP</th><th>Source</th><th>First Seen</th><th>Actions</th></tr></thead><tbody>
                     <?php if ( empty( $items ) ) : ?><tr><td colspan="5" style="color: #646970;">No matching blocklist entries.</td></tr>
                     <?php else : $current_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : ''; foreach ( $items as $ip => $entry ) : ?>
-                        <tr><td><input type="checkbox" name="ips[]" value="<?php echo esc_attr( $ip ); ?>"></td><td class="ip"><?php echo esc_html( $ip ); ?></td><td><?php echo esc_html( implode( ', ', $entry['sources'] ) ); ?></td><td><?php echo esc_html( $entry['timestamp'] > 0 ? wp_date( 'Y-m-d H:i:s', $entry['timestamp'] ) : 'Unknown' ); ?></td><td class="actions"><a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_unblock_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_unblock_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #d63638;">Unblock</a> | <a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_allowlist_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_allowlist_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #00a32a;">Allowlist</a></td></tr>
+                        <tr><td><input type="checkbox" name="ips[]" value="<?php echo esc_attr( $ip ); ?>"></td><td class="ip"><?php echo esc_html( $ip ); ?></td><td><?php echo esc_html( implode( ', ', $entry['sources'] ) ); ?></td><td><?php echo esc_html( $entry['timestamp'] > 0 ? ( wp_date( 'Y-m-d H:i:s', $entry['timestamp'] ) ?: 'Unknown' ) : 'Unknown' ); ?></td><td class="actions"><a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_unblock_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_unblock_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #d63638;">Unblock</a> | <a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_allowlist_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_allowlist_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #00a32a;">Allowlist</a></td></tr>
                     <?php endforeach; endif; ?></tbody></table>
                     <div style="margin-top: 10px; display: flex; gap: 10px;"><select name="bulk_action" style="width: 200px;"><option value="">Bulk Actions</option><option value="unblock">Remove Selected</option><option value="allowlist">Allowlist Selected</option></select><button type="submit" class="button">Apply</button></div>
                 </form>
@@ -931,6 +980,9 @@ class Witen_Admin {
     // Allowlist
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function render_allowlist() {
         $core = Witen_Core::get_instance();
         $list = $core->get_allowlist();
@@ -950,13 +1002,16 @@ class Witen_Admin {
                     <table class="witen-table"><thead><tr><th style="width: 30px;"><input type="checkbox" id="witen-select-all-wl"></th><th>IP</th><th>Label</th><th>Added</th><th>Actions</th></tr></thead><tbody>
                     <?php if ( empty( $list ) ) : ?><tr><td colspan="5" style="color: #646970;">No allowed IPs.</td></tr>
                     <?php else : $current_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : ''; foreach ( $list as $ip => $ts ) : ?>
-                        <tr><td><input type="checkbox" name="ips[]" value="<?php echo esc_attr( $ip ); ?>"></td><td class="ip"><?php echo esc_html( $ip ); ?></td><td><?php echo esc_html( $labels[ $ip ] ?? 'Unlabeled legacy entry' ); ?></td><td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', $ts ) ); ?></td><td class="actions"><a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_unallowlist_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_unallowlist_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #d63638;">Remove</a></td></tr>
+                        <tr><td><input type="checkbox" name="ips[]" value="<?php echo esc_attr( $ip ); ?>"></td><td class="ip"><?php echo esc_html( $ip ); ?></td><td><?php echo esc_html( $labels[ $ip ] ?? 'Unlabeled legacy entry' ); ?></td><td><?php echo esc_html( wp_date( 'Y-m-d H:i:s', $ts ) ?: 'Unknown' ); ?></td><td class="actions"><a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_unallowlist_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_unallowlist_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #d63638;">Remove</a></td></tr>
                     <?php endforeach; endif; ?></tbody></table>
                     <div style="margin-top: 10px;"><button type="submit" name="bulk_action" value="unallowlist" class="button">Remove Selected</button></div>
                 </form></div></div>
         <?php
     }
 
+    /**
+     * @return void
+     */
     public function render_htaccess_management() {
         if ( ! Witen_Network_Policy::can_manage_shared_files() ) {
             echo '<div class="wrap"><h1>.htaccess Management</h1><p>' . esc_html__( 'The .htaccess file is shared by the network. A network administrator can manage it from the main site.', 'witen-blocker' ) . '</p></div>';
@@ -988,6 +1043,9 @@ class Witen_Admin {
     // Security Scan
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function render_security_scan() {
         require_once __DIR__ . '/class-file-integrity.php';
 
@@ -1511,6 +1569,9 @@ class Witen_Admin {
         <?php
     }
 
+    /**
+     * @return void
+     */
     public function handle_save_bots() {
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
@@ -1527,6 +1588,9 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_integrity_action() {
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
@@ -1539,6 +1603,9 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_save_login_slug() {
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
@@ -1566,6 +1633,9 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_htaccess_toggle() {
         if ( ! Witen_Network_Policy::can_manage_shared_files() ) { wp_die( 'Only a network administrator on the main site can manage shared server settings.' ); }
         if ( ! current_user_can( self::CAPABILITY ) ) {
@@ -1594,6 +1664,9 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_save_advanced() {
         if ( ! Witen_Network_Policy::can_manage_shared_files() ) { wp_die( 'Only a network administrator on the main site can manage shared server settings.' ); }
         if ( ! current_user_can( self::CAPABILITY ) ) {
@@ -1618,6 +1691,9 @@ class Witen_Admin {
         exit;
     }
 
+    /**
+     * @return void
+     */
     public function handle_save_htaccess() {
         if ( ! Witen_Network_Policy::can_manage_shared_files() ) { wp_die( 'Only a network administrator on the main site can manage shared server settings.' ); }
         if ( ! current_user_can( self::CAPABILITY ) ) {

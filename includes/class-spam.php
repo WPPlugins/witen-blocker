@@ -89,8 +89,8 @@ class Witen_Spam {
      * WordPress recomputes approval after preprocess_comment, so enforcement
      * uses pre_comment_approved and reporting waits for successful insertion.
      *
-     * @param array $comment_data The comment data array.
-     * @return array Modified comment data.
+     * @param array<string,mixed> $comment_data The comment data array.
+     * @return array<string,mixed> Modified comment data.
      */
     public static function check_comment( array $comment_data ): array {
         if ( self::get_reasons() !== [] ) {
@@ -99,7 +99,10 @@ class Witen_Spam {
         return $comment_data;
     }
 
-    /** Return the local form checks that matched this submission. */
+    /**
+     * Return the local form checks that matched this submission.
+     * @return list<string>
+     */
     public static function get_reasons(): array {
         $reasons = [];
         if ( self::is_honeypot_filled() ) {
@@ -111,7 +114,12 @@ class Witen_Spam {
         return $reasons;
     }
 
-    /** Keep WordPress errors and existing spam/trash decisions intact. */
+    /**
+     * Keep WordPress errors and existing spam/trash decisions intact.
+     * @param int|string|WP_Error $approved
+     * @param array<string,mixed> $comment_data
+     * @return int|string|WP_Error
+     */
     public static function check_approval( $approved, array $comment_data ) {
         if ( is_wp_error( $approved ) || in_array( $approved, [ 'spam', 'trash' ], true ) ) {
             return $approved;
@@ -119,7 +127,12 @@ class Witen_Spam {
         return self::get_reasons() !== [] ? 'spam' : $approved;
     }
 
-    /** Record confirmed spam only after WordPress has stored the comment. */
+    /**
+     * Record confirmed spam only after WordPress has stored the comment.
+     * @param int $comment_id
+     * @param int|string $approved
+     * @param array<string,mixed> $comment_data
+     */
     public static function on_comment_post( $comment_id, $approved, array $comment_data ): void {
         $reasons = self::get_reasons();
         if ( $approved !== 'spam' || $reasons === [] ) {
@@ -235,7 +248,7 @@ class Witen_Spam {
     /**
      * Get per-date spam block counts.
      *
-     * @return array Date => count.
+     * @return array<string,int> Date => count.
      */
     public static function get_blocks_by_date(): array {
         $data = get_option( self::OPTION_SPAM_BY_DATE, [] );

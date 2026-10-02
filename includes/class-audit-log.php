@@ -74,7 +74,7 @@ class Witen_Audit_Log {
      *
      * @param string $event_type Event category (login_success, ip_blocked, etc.)
      * @param string $message    Human-readable message.
-     * @param array  $context    Optional metadata: username, severity, custom keys.
+     * @param array<string,mixed> $context    Optional metadata: username, severity, custom keys.
      */
     public static function log( string $event_type, string $message, array $context = [] ): void {
         if ( ! self::has_db() ) {
@@ -111,7 +111,7 @@ class Witen_Audit_Log {
      * @param int    $limit
      * @param string $type  Filter by event_type (empty = all).
      * @param int    $offset
-     * @return array
+     * @return list<array<string,mixed>>
      */
     public static function get_events( int $limit = 100, string $type = '', int $offset = 0 ): array {
         if ( ! self::has_db() ) {
@@ -137,7 +137,7 @@ class Witen_Audit_Log {
         }
         // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- query is prepared in both branches above
         $results = $wpdb->get_results( $query, ARRAY_A );
-        return is_array( $results ) ? $results : [];
+        return is_array( $results ) ? array_values( array_filter( $results, 'is_array' ) ) : [];
     }
 
     /**

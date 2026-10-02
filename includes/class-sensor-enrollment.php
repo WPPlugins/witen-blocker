@@ -89,16 +89,17 @@ final class Witen_Sensor_Enrollment {
                 }
             }
 
+            $body = wp_json_encode( [ 'enrollment_token' => $token, 'sensor_id' => $sensor_id ] );
+            if ( $body === false ) {
+                throw new RuntimeException( 'Could not encode the Witen enrollment request.' );
+            }
             $response = wp_remote_post(
                 rtrim( $collector_url, '/' ) . '/api/v1/enrollments/exchange',
                 [
                     'timeout'     => 15,
                     'redirection' => 0,
                     'headers'     => [ 'Content-Type' => 'application/json' ],
-                    'body'        => wp_json_encode( [
-                        'enrollment_token' => $token,
-                        'sensor_id'        => $sensor_id,
-                    ] ),
+                    'body'        => $body,
                 ]
             );
             if ( is_wp_error( $response ) ) {

@@ -24,6 +24,7 @@ class Witen_File_Integrity {
 
     /**
      * Directories to skip entirely during baseline/scans.
+     * @return list<string>
      */
     private static function get_excluded_dirs(): array {
         return [
@@ -41,6 +42,7 @@ class Witen_File_Integrity {
 
     /**
      * Directory name prefixes to exclude.
+     * @return list<string>
      */
     private static function get_excluded_prefixes(): array {
         return [ 'backup' ];
@@ -74,7 +76,7 @@ class Witen_File_Integrity {
      * @param string $dir        Directory to scan.
      * @param string $base       Base directory for relative paths.
      * @param string $plugin_dir Plugin directory to exclude.
-     * @return array  Map of relative_path => md5_hash.
+     * @return array<string,string|false>  Map of relative_path => md5_hash.
      */
     private static function walk_and_hash( string $dir, string $base, string $plugin_dir ): array {
         $hashes = [];
@@ -113,7 +115,7 @@ class Witen_File_Integrity {
      * Generate baseline hashes of all PHP files in wp-content.
      * Stores the result as JSON in the witen_file_baseline option.
      *
-     * @return array Map of relative_path => md5_hash.
+     * @return array<string,string|false> Map of relative_path => md5_hash.
      */
     public static function build_baseline(): array {
         if ( ! defined( 'WP_CONTENT_DIR' ) ) {
@@ -137,7 +139,7 @@ class Witen_File_Integrity {
     /**
      * Compare current file state against the stored baseline.
      *
-     * @return array List of changes: {path, status, old_hash, new_hash}
+     * @return list<array{path:string,status:string,old_hash:mixed,new_hash:string|false}> List of changes: {path, status, old_hash, new_hash}
      */
     public static function scan(): array {
         if ( ! defined( 'WP_CONTENT_DIR' ) ) {
@@ -264,6 +266,7 @@ class Witen_File_Integrity {
      * without hiding unrelated filesystem drift.
      *
      * @return array{accepted:bool,change_count:int,finding_count:int}
+     * @param array<array-key,mixed> $packages
      */
     public static function reconcile_completed_update( string $type, array $packages ): array {
         if ( ! defined( 'WP_CONTENT_DIR' ) || ! in_array( $type, [ 'plugin', 'theme' ], true ) ) {
@@ -356,6 +359,9 @@ class Witen_File_Integrity {
         return [ 'accepted' => true, 'change_count' => count( $changes ), 'finding_count' => 0 ];
     }
 
+    /**
+     * @param list<string> $prefixes
+     */
     private static function path_has_prefix( string $path, array $prefixes ): bool {
         foreach ( $prefixes as $prefix ) {
             if ( str_ends_with( $prefix, '/' ) ? str_starts_with( $path, $prefix ) : $path === $prefix ) {
@@ -369,7 +375,7 @@ class Witen_File_Integrity {
      * Detect PHP files in the uploads directory, where executable server-side
      * code is not part of a normal WordPress media workflow.
      *
-     * @return array List of suspicious paths.
+     * @return array<string,list<string>> List of suspicious paths.
      */
     public static function detect_new_php(): array {
         if ( ! defined( 'WP_CONTENT_DIR' ) ) {
@@ -397,6 +403,7 @@ class Witen_File_Integrity {
     /**
      * Walk directory and hash all .php files without the full exclusion logic,
      * but still skip the plugin's own directory.
+     * @return array<string,string|false>
      */
     private static function walk_and_hash_unrestricted( string $dir, string $base, string $plugin_dir ): array {
         $hashes = [];
@@ -437,7 +444,7 @@ class Witen_File_Integrity {
     /**
      * Get scan statistics for display.
      *
-     * @return array {total_php, changed, new, last_scan, has_baseline}
+     * @return array{total_php:int,changed:int,new:int,last_scan:int,has_baseline:bool} {total_php, changed, new, last_scan, has_baseline}
      */
     public static function get_stats(): array {
         $stats = get_option( self::OPTION_STATS, [] );

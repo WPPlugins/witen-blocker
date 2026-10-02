@@ -351,7 +351,7 @@ class Witen_Htaccess_Hardening {
      *
      * @param string $filename
      * @param string $marker
-     * @param array  $insertion
+     * @param list<string> $insertion
      * @return bool
      */
     private static function insert_with_markers( string $filename, string $marker, array $insertion ): bool {
@@ -373,6 +373,9 @@ class Witen_Htaccess_Hardening {
 
         $pattern  = '/(\n)?' . preg_quote( $start_marker, '/' ) . '.*?' . preg_quote( $end_marker, '/' ) . '(\n)?/s';
         $contents = preg_replace( $pattern, '', $contents );
+        if ( $contents === null ) {
+            return false;
+        }
 
         if ( ! empty( $insertion ) ) {
             $data = $start_marker . "\n" . implode( "\n", $insertion ) . "\n" . $end_marker . "\n";

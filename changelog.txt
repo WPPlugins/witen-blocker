@@ -1,5 +1,8 @@
 === Witen Blocker Changelog ===
 
+= 0.6.49 =
+* Bundle Witen SDK 1.4.7 with independent login observation windows, generic login outcomes, and capability discovery matching Warden's documented schema.
+
 = 0.6.48 =
 * Block malicious URLs injected into comment author names, including Breeze Cache exploit probes (CVE-2026-3844).
 * Apply the check to both the comment form and REST submissions before a comment is stored.

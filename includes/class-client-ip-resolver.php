@@ -36,6 +36,9 @@ final class Witen_Client_Ip_Resolver {
         return $remote ?? '0.0.0.0';
     }
 
+    /**
+     * @param mixed $value
+     */
     private function first_header_ip( $value ): ?string {
         if ( ! is_string( $value ) || $value === '' ) {
             return null;
@@ -43,6 +46,9 @@ final class Witen_Client_Ip_Resolver {
         return $this->valid_ip( trim( explode( ',', $value, 2 )[0] ) );
     }
 
+    /**
+     * @param mixed $value
+     */
     private function valid_ip( $value ): ?string {
         if ( ! is_string( $value ) ) {
             return null;

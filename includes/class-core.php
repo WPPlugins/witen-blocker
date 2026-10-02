@@ -39,6 +39,7 @@ class Witen_Core {
 
     public const DEFAULT_COLLECTOR_URL = 'https://collector.witenlabs.com';
 
+    /** @var self|null */
     private static $instance = null;
 
     /** @var array<string, int> IP => first_seen_timestamp, O(1) isset() lookup */
@@ -59,47 +60,67 @@ class Witen_Core {
 	/** @var array<string,string> Collector-managed CIDR => customer-provided label. */
 	private $managed_allowlist = [];
 
-    /** @var array<string, array> Recent blocked requests for the log */
+    /** @var array<array-key,array<string,mixed>> Recent blocked requests for the log */
     private $recent_blocks = [];
 
     /** @var array<string, int> Blocks count indexed by Y-m-d date */
     private $blocks_by_date = [];
 
-    /** @var array Recent events reported (for dashboard log) */
+    /** @var array<array-key,array<string,mixed>> Recent events reported (for dashboard log) */
     private $recent_events = [];
 
+    /** @var string */
     private $collector_url;
+    /** @var string */
     private $api_key;
+    /** @var string */
     private $site_id;
+    /** @var string */
     private $socket_path;
+    /** @var int */
     private $last_sync       = 0;
+    /** @var int */
     private $sync_interval   = 300;
+    /** @var int */
     private $configured_sync_interval = 300;
+    /** @var bool */
     private $using_socket    = false;
+    /** @var string */
     private $request_event_id = '';
 
     /** @var \Witen\Client|null */
     private $client = null;
 
     // License tier (fetched from collector /api/v1/features)
+    /** @var string */
     private $license_tier    = '';
+    /** @var array<string,mixed> */
     private $license_features = [];
 
     // Stats
+    /** @var int */
     private $blocks_total    = 0;
+    /** @var int */
     private $events_reported = 0;
+    /** @var int */
     private $last_block_time = 0;
 
     // ASN / fake crawler
+    /** @var bool */
     private $asn_enabled     = false;
 
     // Unique node identifier for this install
+    /** @var string */
     private $node_id         = '';
 
     // Event batching
+    /** @var array<array-key,array<string,mixed>> */
     private $event_buffer         = [];
+	/** @var array<array-key,array<string,mixed>> */
 	private $receipt_buffer       = [];
+    /** @var bool */
     private $urgent_flush_pending = false;
+    /** @var bool */
     private $login_success_recorded = false;
 
     const MAX_RECENT_BLOCKS  = 100;
@@ -108,7 +129,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.48';
+	const PLUGIN_VERSION     = '0.6.49';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     const BACKGROUND_HOOK    = 'witen_background_maintenance';
@@ -159,6 +180,9 @@ class Witen_Core {
     const TRANSIENT_LOGIN_WINDOW = 'witen_login_window';
     const TRANSIENT_LOCAL_BANS   = 'witen_local_bans';
 
+    /**
+     * @return self
+     */
     public static function get_instance() {
         if ( self::$instance === null ) {
             self::$instance = new self();
@@ -321,14 +345,17 @@ class Witen_Core {
     // Config & State
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     private function load_config() {
         $dev_mode = defined( 'WITEN_DEV_MODE' ) && WITEN_DEV_MODE;
         $default_site_id = $this->default_site_id();
 		$this->collector_url = defined( 'WITEN_COLLECTOR_URL' ) ? rtrim( (string) WITEN_COLLECTOR_URL, '/' ) : self::DEFAULT_COLLECTOR_URL;
 
         if ( $dev_mode ) {
-            $this->site_id       = $this->resolve_dev_config( 'site_id', 'WITEN_SITE_ID', $default_site_id );
-            $this->socket_path   = $this->resolve_dev_config( 'socket_path', 'WITEN_SOCKET_PATH', self::DEFAULT_SOCKET_PATH );
+            $this->site_id       = (string) $this->resolve_dev_config( 'site_id', 'WITEN_SITE_ID', $default_site_id );
+            $this->socket_path   = (string) $this->resolve_dev_config( 'socket_path', 'WITEN_SOCKET_PATH', self::DEFAULT_SOCKET_PATH );
             $this->sync_interval = (int) $this->resolve_dev_config( 'sync_interval', 'WITEN_SYNC_INTERVAL', 300 );
         } else {
             $this->site_id       = defined( 'WITEN_SITE_ID' )       ? WITEN_SITE_ID      : $default_site_id;
@@ -411,10 +438,14 @@ class Witen_Core {
         }
     }
 
-    public function get_client(): \Witen\Client {
+    public function get_client(): ?\Witen\Client {
         return $this->client;
     }
 
+    /**
+     * @param string|int $default
+     * @return string|int
+     */
     private function resolve_dev_config( string $key, string $constant_name, $default ) {
         $override = get_option( self::OPTION_PREFIX . $key . '_override', null );
         if ( $override !== null && $override !== '' ) {
@@ -426,6 +457,9 @@ class Witen_Core {
         return $default;
     }
 
+    /**
+     * @return void
+     */
     private function load_stored_state() {
         $state = get_transient( self::OPTION_PREFIX . 'state' );
         if ( is_array( $state ) ) {
@@ -508,6 +542,9 @@ class Witen_Core {
         $this->node_id = get_option( self::OPTION_PREFIX . 'node_id', '' );
     }
 
+    /**
+     * @return void
+     */
     private function save_state() {
         set_transient( self::OPTION_PREFIX . 'state', [
             'bad_ips'        => $this->bad_ips,
@@ -566,6 +603,9 @@ class Witen_Core {
 		}
 	}
 
+    /**
+     * @return array{type:string,wordpress:array<string,string|int|bool>}
+     */
     public function get_source_info(): array {
         $blog_id = function_exists( 'get_current_blog_id' ) ? (int) get_current_blog_id() : 0;
         return [
@@ -699,6 +739,10 @@ class Witen_Core {
         return ( new Witen_Network_Address() )->in_cidr( $ip, $cidr );
     }
 
+    /**
+     * @param mixed $ip
+     * @return bool
+     */
     private function is_localhost( $ip ) {
         return is_string( $ip ) && \Witen\Security\NetworkAddress::isLocalMachine( $ip );
     }
@@ -717,6 +761,9 @@ class Witen_Core {
         return filter_var( $candidate, FILTER_VALIDATE_IP ) !== false ? $candidate : '';
     }
 
+    /**
+     * @return string
+     */
     public function get_client_ip() {
         // X-Forwarded-For is never trusted. Default to
         // REMOTE_ADDR (the TCP peer). CF-Connecting-IP is only honored when
@@ -764,6 +811,10 @@ class Witen_Core {
     // Blocklist Sync
     // ----------------------------------------------------------------
 
+    /**
+     * @param array<string,array{interval:int,display:string}> $schedules
+     * @return array<string,array{interval:int,display:string}>
+     */
     public function add_background_schedule( array $schedules ): array {
         $schedules[ self::BACKGROUND_SCHEDULE ] = [
             'interval' => self::BACKGROUND_INTERVAL,
@@ -838,6 +889,10 @@ class Witen_Core {
         if ( ! $this->client || $this->using_socket || $this->collector_url === '' || $this->api_key === '' || get_transient( 'witen_reporter_heartbeat' ) ) {
             return;
         }
+        $body = wp_json_encode( [ 'source' => $this->get_source_info(), 'events' => [] ] );
+        if ( $body === false ) {
+            return;
+        }
         $response = wp_remote_post(
             rtrim( $this->collector_url, '/' ) . '/api/v1/events',
             [
@@ -847,10 +902,7 @@ class Witen_Core {
                     'Authorization' => 'Bearer ' . $this->api_key,
                     'Content-Type'  => 'application/json',
                 ],
-                'body'        => wp_json_encode( [
-                    'source' => $this->get_source_info(),
-                    'events' => [],
-                ] ),
+                'body'        => $body,
             ]
         );
         if ( ! is_wp_error( $response )
@@ -986,6 +1038,9 @@ class Witen_Core {
         return true;
     }
 
+    /**
+     * @return void
+     */
     public function maybe_sync_blocklist() {
         $now = time();
         if ( $now - $this->last_sync < $this->sync_interval ) {
@@ -1119,6 +1174,9 @@ class Witen_Core {
         );
     }
 
+    /**
+     * @return string|false
+     */
     private function fetch_blocklist() {
         if ( $this->client === null || $this->collector_url === '' ) {
             return false;
@@ -1202,7 +1260,9 @@ class Witen_Core {
 
 	public function update_blocklist_profile_selection(string $profile): bool {
 		if(!in_array($profile,[ 'wordpress','ssh','global','correlated' ],true)||($profile!=='wordpress'&&!$this->is_pro())||$this->collector_url===''||$this->api_key===''){return false;}
-		$response=wp_remote_request($this->collector_url.'/api/v1/blocklist-profile-selections/'.rawurlencode($this->get_reporting_sensor_id()),[ 'method'=>'PUT','timeout'=>10,'redirection'=>0,'headers'=>[ 'Authorization'=>'Bearer '.$this->api_key,'Accept'=>'application/json','Content-Type'=>'application/json' ],'body'=>wp_json_encode([ 'profile'=>$profile ]) ]);
+		$body = wp_json_encode( [ 'profile' => $profile ] );
+		if ( $body === false ) { return false; }
+		$response=wp_remote_request($this->collector_url.'/api/v1/blocklist-profile-selections/'.rawurlencode($this->get_reporting_sensor_id()),[ 'method'=>'PUT','timeout'=>10,'redirection'=>0,'headers'=>[ 'Authorization'=>'Bearer '.$this->api_key,'Accept'=>'application/json','Content-Type'=>'application/json' ],'body'=>$body ]);
 		if(is_wp_error($response)||(int)wp_remote_retrieve_response_code($response)!==200){return false;}
 		$data=json_decode((string)wp_remote_retrieve_body($response),true,16);
 		$updated_at=is_array($data)&&is_numeric($data['updated_at']??null)?max(1,(int)$data['updated_at']):time();
@@ -1236,6 +1296,9 @@ class Witen_Core {
     // Blocking
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function block_bad_ips() {
         $ip = $this->get_client_ip();
         if ( $this->is_localhost( $ip ) ) {
@@ -1304,6 +1367,9 @@ class Witen_Core {
         return ( $v4 || $v6 ) ? $bot_name : null;
     }
 
+    /**
+     * @return void
+     */
     private function do_block( string $ip, string $reason ) {
         if ( $this->is_localhost( $ip ) ) {
             return;
@@ -1321,7 +1387,10 @@ class Witen_Core {
         wp_die( 'Access denied', 'Blocked', [ 'response' => 403 ] );
     }
 
-    /** Stop page-template traversal before WordPress can include a local file. */
+    /**
+     * Stop page-template traversal before WordPress can include a local file.
+     * @param mixed $wp
+     */
     public function maybe_block_template_traversal( $wp = null ): void {
         $page_name = is_object( $wp ) && isset( $wp->query_vars ) && is_array( $wp->query_vars )
             ? ( $wp->query_vars['pagename'] ?? '' )
@@ -1334,7 +1403,11 @@ class Witen_Core {
         }
     }
 
-    /** Reject avatar URL injection before a comment can be stored or rendered. */
+    /**
+     * Reject avatar URL injection before a comment can be stored or rendered.
+     * @param array<string,mixed> $comment_data
+     * @return array<string,mixed>
+     */
     public function maybe_block_comment_avatar_injection( array $comment_data ): array {
         if ( Witen_Request_Classifier::is_comment_avatar_injection( $comment_data['comment_author'] ?? '' ) ) {
             $ip = $this->get_client_ip();
@@ -1345,7 +1418,11 @@ class Witen_Core {
         return $comment_data;
     }
 
-    /** REST inserts comments directly and bypasses preprocess_comment. */
+    /**
+     * REST inserts comments directly and bypasses preprocess_comment.
+     * @param array<string,mixed>|WP_Error $prepared_comment
+     * @return array<string,mixed>|WP_Error
+     */
     public function maybe_block_rest_comment_avatar_injection( $prepared_comment ) {
         if ( is_array( $prepared_comment )
             && Witen_Request_Classifier::is_comment_avatar_injection( $prepared_comment['comment_author'] ?? '' )
@@ -1359,7 +1436,10 @@ class Witen_Core {
         return $prepared_comment;
     }
 
-    /** Block a narrow, known exploit route before WordPress dispatches REST. */
+    /**
+     * Block a narrow, known exploit route before WordPress dispatches REST.
+     * @return void
+     */
     public function maybe_block_request_attack() {
         if ( $this->is_localhost( $this->get_client_ip() ) ) {
             return;
@@ -1393,6 +1473,9 @@ class Witen_Core {
         }
     }
 
+    /**
+     * @return void
+     */
     private function log_block( string $ip, string $reason ) {
         $now = time();
         $this->blocks_total++;
@@ -1474,6 +1557,9 @@ class Witen_Core {
         return $is_banned;
     }
 
+    /**
+     * @return void
+     */
     private function apply_local_ban( string $ip ) {
         if ( $this->is_localhost( $ip ) ) {
             return;
@@ -1493,6 +1579,9 @@ class Witen_Core {
     // Fake Crawler Detection
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     */
     public function check_fake_crawler() {
         if ( ! class_exists( 'Witen_Bots' ) ) {
             return;
@@ -1529,11 +1618,24 @@ class Witen_Core {
     // Event Hooks
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     * @param string $user_login
+     * @param WP_User $user
+     */
     public function on_login_success( $user_login, $user ) {
         $this->record_login_success( is_scalar( $user_login ) ? (string) $user_login : '' );
     }
 
-    /** Capture host-managed and passwordless logins that bypass wp_login. */
+    /**
+     * Capture host-managed and passwordless logins that bypass wp_login.
+     * @param string $cookie
+     * @param int $expire
+     * @param int $expiration
+     * @param int $user_id
+     * @param string $scheme
+     * @param string $token
+     */
     public function on_logged_in_cookie( $cookie, $expire, $expiration, $user_id, $scheme, $token ): void {
         if ( $this->login_success_recorded || ! is_int( $user_id ) || $user_id <= 0 ) {
             return;
@@ -1578,6 +1680,10 @@ class Witen_Core {
         ] );
     }
 
+    /**
+     * @return void
+     * @param string $username
+     */
     public function on_login_failed( $username ) {
         $ip = $this->get_client_ip();
         if ( $this->is_localhost( $ip ) ) {
@@ -1660,6 +1766,10 @@ class Witen_Core {
         }
     }
 
+    /**
+     * @return void
+     * @param string $method
+     */
     public function on_xmlrpc_call( $method ) {
         $this->buffer_event( [
             'source'     => 'wordpress-plugin',
@@ -1673,6 +1783,12 @@ class Witen_Core {
         ] );
     }
 
+    /**
+     * @return void
+     * @param int $comment_id
+     * @param int|string $approved
+     * @param array<string,mixed> $commentdata
+     */
     public function on_comment_post( $comment_id, $approved, $commentdata ) {
         // The spam hook records our own detections once, after insertion.
         if ( $approved === 'spam' && Witen_Spam::get_reasons() !== [] ) {
@@ -1694,6 +1810,10 @@ class Witen_Core {
         ] );
     }
 
+    /**
+     * @return void
+     * @param int $user_id
+     */
     public function on_user_register( $user_id ) {
         $this->buffer_event( [
             'source'   => 'wordpress-plugin',
@@ -1706,6 +1826,9 @@ class Witen_Core {
         ] );
     }
 
+    /**
+     * @return void
+     */
     public function on_404_probe() {
         if ( ! is_404() ) {
             return;
@@ -1764,6 +1887,10 @@ class Witen_Core {
     // Event Batching & Flush
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     * @param array<string,mixed> $event
+     */
     public function buffer_event( array $event ) {
         $event = $this->normalize_event( $event );
         if ( $event === null || $this->is_localhost( $event['ip'] ?? null ) ) {
@@ -1833,6 +1960,8 @@ class Witen_Core {
     /**
      * Normalize the collector wire shape, remove query strings that may carry
      * secrets, and bound attacker-controlled fields before durable queueing.
+     * @param array<string,mixed> $event
+     * @return array<string,mixed>|null
      */
     private function normalize_event( array $event ): ?array {
         return ( new Witen_Event_Normalizer() )->normalize( $event, [
@@ -1842,6 +1971,9 @@ class Witen_Core {
         ] );
     }
 
+    /**
+     * @return void
+     */
     public function flush_events() {
         ( new Witen_WordPress_Cache( $this->delivery_destination() ) )->withLock( 'event-delivery', fn () => $this->flush_events_locked(), false );
     }
@@ -1934,7 +2066,13 @@ class Witen_Core {
         update_option( self::OPTION_PREFIX . 'receipt_buffer', $this->receipt_buffer, false );
         $snapshot = $this->receipt_buffer;
         $result = $this->deliver_reports( 'receipt', $snapshot,
-            fn ( array $receipts ): bool => $transport->request( 'POST', $this->using_socket ? '/v1/receipts' : '/api/v1/receipts', wp_json_encode( $receipts[0] ) ) !== false,
+            function ( array $receipts ) use ( $transport ): bool {
+                $body = wp_json_encode( $receipts[0] );
+                if ( $body === false ) {
+                    throw new \UnexpectedValueException( 'Could not encode a Witen receipt.' );
+                }
+                return $transport->request( 'POST', $this->using_socket ? '/v1/receipts' : '/api/v1/receipts', $body ) !== false;
+            },
             fn (): array => \Witen\DeliveryPolicy::failure( $transport )
         );
         if ( $result !== null ) {
@@ -1944,7 +2082,13 @@ class Witen_Core {
 		update_option( self::OPTION_PREFIX . 'receipt_buffer', $this->receipt_buffer, false );
 	}
 
-    /** Preserve records added or updated by another request during transport I/O. */
+    /**
+     * Preserve records added or updated by another request during transport I/O.
+     * @param array<array-key,array<string,mixed>> $current
+     * @param array<array-key,array<string,mixed>> $snapshot
+     * @param array{delivered:list<array-key>,discarded:list<array-key>,quarantined:array<array-key,string>} $result
+     * @return array<array-key,array<string,mixed>>
+     */
     private function remove_delivered_records( array $current, array $snapshot, array $result ): array {
         $remove = [];
         foreach ( array_merge( $result['delivered'], $result['discarded'], array_keys( $result['quarantined'] ) ) as $id ) {
@@ -1961,6 +2105,9 @@ class Witen_Core {
         return $current;
     }
 
+    /**
+     * @return array<string,mixed>
+     */
     private function delivery_state( string $kind ): array {
         $state = get_option( 'witen_' . $kind . '_delivery_retry', [] );
         return is_array( $state ) && ( $state['destination'] ?? '' ) === $this->delivery_destination()
@@ -1971,7 +2118,13 @@ class Witen_Core {
         return hash( 'sha256', $this->using_socket ? 'socket:' . $this->socket_path : $this->collector_url . ':' . $this->api_key );
     }
 
-    /** Apply the SDK policy while retaining WordPress's existing queue storage. */
+    /**
+     * Apply the SDK policy while retaining WordPress's existing queue storage.
+     * @param array<array-key,array<string,mixed>> $records
+     * @param callable(list<array<string,mixed>>):bool $send
+     * @param callable():?array<string,mixed> $failure
+     * @return array{delivered:list<array-key>,discarded:list<array-key>,quarantined:array<array-key,string>,failure:?array<string,mixed>,calls:int}|null
+     */
     private function deliver_reports( string $kind, array $records, callable $send, callable $failure ): ?array {
         $state = $this->delivery_state( $kind );
         if ( ! \Witen\DeliveryPolicy::ready( $state, time() ) ) { return null; }
@@ -2011,6 +2164,9 @@ class Witen_Core {
         return $result;
     }
 
+    /**
+     * @return array{delivery:array<string,mixed>,delivery_message:string,quarantined:int,quarantined_total:int,quarantine_evicted_total:int}
+     */
     private function delivery_health( string $kind ): array {
         $prefix = 'witen_' . $kind . '_delivery_';
         $state = $this->delivery_state( $kind );
@@ -2021,7 +2177,7 @@ class Witen_Core {
             'quarantine_evicted_total' => (int) get_option( $prefix . 'quarantine_evicted_total', 0 ) ];
     }
 
-	/** @return array{depth:int,dropped_total:int,last_failure:int,last_success:int} */
+	/** @return array{depth:int,dropped_total:int,last_failure:int,last_success:int,delivery:array<string,mixed>,delivery_message:string,quarantined:int,quarantined_total:int,quarantine_evicted_total:int} */
 	public function get_receipt_queue_health(): array {
 		return [
 			'depth' => count( $this->receipt_buffer ),
@@ -2044,7 +2200,7 @@ class Witen_Core {
         $this->ensure_background_schedule();
 	}
 
-    /** @return array{depth:int,oldest_age_sec:int,dropped_total:int,last_failure:int,last_success:int} */
+    /** @return array{depth:int,oldest_age_sec:int,dropped_total:int,last_failure:int,last_success:int,delivery:array<string,mixed>,delivery_message:string,quarantined:int,quarantined_total:int,quarantine_evicted_total:int} */
     public function get_event_queue_health(): array {
         $oldest = 0;
         foreach ( $this->event_buffer as $event ) {
@@ -2134,6 +2290,9 @@ class Witen_Core {
         return true;
     }
 
+    /**
+     * @return void
+     */
     public function rebuild_bot_allowlist() {
         if ( ! class_exists( 'Witen_Bots' ) ) {
             return;
@@ -2154,6 +2313,11 @@ class Witen_Core {
     // WordPress-Level Audit Hooks
     // ----------------------------------------------------------------
 
+    /**
+     * @return void
+     * @param string $plugin
+     * @param bool $network_wide
+     */
     public function on_plugin_activated( $plugin, $network_wide ) {
         $plugin_name = is_string( $plugin ) ? $plugin : 'unknown';
         Witen_Audit_Log::log( 'plugin_activated', "Plugin activated: {$plugin_name}", [
@@ -2162,6 +2326,11 @@ class Witen_Core {
         ] );
     }
 
+    /**
+     * @return void
+     * @param string $plugin
+     * @param bool $network_wide
+     */
     public function on_plugin_deactivated( $plugin, $network_wide ) {
         $plugin_name = is_string( $plugin ) ? $plugin : 'unknown';
         Witen_Audit_Log::log( 'plugin_deactivated', "Plugin deactivated: {$plugin_name}", [
@@ -2170,6 +2339,10 @@ class Witen_Core {
         ] );
     }
 
+    /**
+     * @return void
+     * @param WP_Theme|string $new_theme
+     */
     public function on_theme_switched( $new_theme ) {
         $theme_name = is_object( $new_theme ) && method_exists( $new_theme, 'get' )
             ? $new_theme->get( 'Name' )
@@ -2179,6 +2352,11 @@ class Witen_Core {
         ] );
     }
 
+    /**
+     * @return void
+     * @param WP_Upgrader $upgrader
+     * @param array<string,mixed> $options
+     */
     public function on_update_completed( $upgrader, $options ) {
         $type = isset( $options['type'] ) ? $options['type'] : 'unknown';
 		$this->ensure_background_schedule();
@@ -2207,6 +2385,9 @@ class Witen_Core {
     // .htaccess Blocking (shared-hosting fallback)
     // ----------------------------------------------------------------
 
+	/**
+	 * @return void
+	 */
 	public function write_htaccess_rules() {
         if ( ! Witen_Network_Policy::is_shared_file_owner() ) { return; }
 		if ( $this->using_socket ) {
@@ -2265,6 +2446,9 @@ class Witen_Core {
 		update_option( self::HTACCESS_ENFORCEMENT_OPTION, $valid && ! empty( $rules ), false );
 	}
 
+    /**
+     * @param array<int,string> $rules
+     */
     private static function htaccess_rules_match( string $contents, array $rules ): bool {
         if ( substr_count( $contents, '# BEGIN Witen Blocklist' ) !== 1 || substr_count( $contents, '# END Witen Blocklist' ) !== 1 ) { return false; }
         if ( ! preg_match( '/^# BEGIN Witen Blocklist\r?\n(.*?)^# END Witen Blocklist\r?$/ms', $contents, $match ) ) { return false; }
@@ -2393,7 +2577,10 @@ class Witen_Core {
 		return false;
 	}
 
-	/** @param string[] $ips @return array<string,int> */
+	/**
+	 * @param string[] $ips
+	 * @return array<string,int>
+	 */
 	private function allowlist_for_ips( array $ips ): array {
 		$effective = $this->allowlist;
 		foreach ( $ips as $ip ) {
@@ -2509,6 +2696,9 @@ class Witen_Core {
     // Login Page Rename
     // ----------------------------------------------------------------
 
+	/**
+	 * @return void
+	 */
 	public function add_login_rewrite_rules() {
 		$slug = get_option( self::OPTION_PREFIX . 'login_slug', '' );
 		if ( empty( $slug ) ) {
@@ -2521,11 +2711,18 @@ class Witen_Core {
 		add_rewrite_tag( '%witen_login%', '1' );
 	}
 
+	/**
+	 * @param list<string> $vars
+	 * @return list<string>
+	 */
 	public function add_login_query_vars( $vars ) {
 		$vars[] = 'witen_login';
 		return $vars;
 	}
 
+	/**
+	 * @return void
+	 */
 	public function maybe_serve_login() {
 		$slug = get_option( self::OPTION_PREFIX . 'login_slug', '' );
 		if ( empty( $slug ) ) {
@@ -2540,6 +2737,9 @@ class Witen_Core {
 		}
 	}
 
+	/**
+	 * @return void
+	 */
 	public function maybe_block_login_access() {
 		$slug = get_option( self::OPTION_PREFIX . 'login_slug', '' );
 		if ( empty( $slug ) ) {
@@ -2556,6 +2756,13 @@ class Witen_Core {
 		}
 	}
 
+	/**
+	 * @param string $url
+	 * @param string $path
+	 * @param string|null $scheme
+	 * @param int|null $blog_id
+	 * @return string
+	 */
 	public function filter_login_url( $url, $path = '', $scheme = null, $blog_id = null ) {
 		$slug = get_option( self::OPTION_PREFIX . 'login_slug', '' );
 		if ( empty( $slug ) ) {
@@ -2567,6 +2774,11 @@ class Witen_Core {
 		return $this->rewrite_login_url( $url, $slug );
 	}
 
+	/**
+	 * @param string $location
+	 * @param int $status
+	 * @return string
+	 */
 	public function filter_login_redirect( $location, $status = 302 ) {
 		$slug = get_option( self::OPTION_PREFIX . 'login_slug', '' );
 		if ( empty( $slug ) ) {
@@ -2578,6 +2790,12 @@ class Witen_Core {
 		return $this->rewrite_login_url( $location, $slug );
 	}
 
+	/**
+	 * @param string $login_url
+	 * @param string $redirect
+	 * @param bool $force_reauth
+	 * @return string
+	 */
 	public function filter_wp_login_url( $login_url, $redirect = '', $force_reauth = false ) {
 		$slug = get_option( self::OPTION_PREFIX . 'login_slug', '' );
 		if ( empty( $slug ) ) {
@@ -2621,7 +2839,7 @@ class Witen_Core {
      * Fetch aggregate network statistics from the collector.
      * Optionally includes per-sensor contribution data.
      *
-     * @return array|null Decoded JSON response on success, null on failure.
+     * @return array<string,mixed>|null Decoded JSON response on success, null on failure.
      */
     public function fetch_network_stats(): ?array {
         if ( $this->is_using_socket() ) {
@@ -2654,6 +2872,9 @@ class Witen_Core {
     // Getters (used by admin and tests)
     // ----------------------------------------------------------------
 
+    /**
+     * @return array<string,int>
+     */
     public function get_bad_ips(): array {
         return $this->manual_blocks + $this->bad_ips;
     }
@@ -2705,6 +2926,9 @@ class Witen_Core {
         return $labels[ $reason ] ?? 'Local request defense';
     }
 
+    /**
+     * @return array<string,int>
+     */
     public function get_allowlist(): array {
         return $this->allowlist;
     }
@@ -2714,10 +2938,16 @@ class Witen_Core {
 		return $this->allowlist_labels;
 	}
 
+    /**
+     * @return array<array-key,array<string,mixed>>
+     */
     public function get_recent_blocks(): array {
         return $this->recent_blocks;
     }
 
+    /**
+     * @return array<array-key,array<string,mixed>>
+     */
     public function get_recent_events(): array {
         return $this->recent_events;
     }
@@ -2730,6 +2960,9 @@ class Witen_Core {
         return $this->events_reported;
     }
 
+    /**
+     * @return array<string,int>
+     */
     public function get_blocks_by_date(): array {
         return $this->blocks_by_date;
     }

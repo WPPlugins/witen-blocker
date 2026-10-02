@@ -15,6 +15,7 @@ final class Witen_Htaccess_Editor {
     const OPTION_ENABLED = 'witen_advanced_htaccess_editor';
     const MAX_BYTES      = 262144;
 
+    /** @var string */
     private $path;
     private bool $service_restore = false;
 

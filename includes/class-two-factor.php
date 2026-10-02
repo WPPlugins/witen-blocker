@@ -244,7 +244,7 @@ class Witen_Two_Factor {
         // Convert bit string to byte array
         $bytes = [];
         for ( $i = 0; $i < strlen( $bits ); $i += 8 ) {
-            $bytes[] = bindec( substr( $bits, $i, 8 ) );
+            $bytes[] = (int) bindec( substr( $bits, $i, 8 ) );
         }
 
         // Add error correction codewords (Reed-Solomon)
@@ -336,6 +336,9 @@ class Witen_Two_Factor {
         return false;
     }
 
+    /**
+     * @param array<int,array<int,bool>> $matrix
+     */
     private static function qr_place_finder( array &$matrix, int $start_row, int $start_col ): void {
         $f = [1,1,1,1,1,1,1,0];
         for ( $r = 0; $r < 7; $r++ ) {
@@ -346,6 +349,10 @@ class Witen_Two_Factor {
         }
     }
 
+    /**
+     * @param list<int> $data
+     * @return list<int>
+     */
     private static function qr_rs_encode( array $data, int $ec_count ): array {
         // Reed-Solomon encoder over GF(256) for QR code error correction.
         // Generator polynomial for (n,k)=(44,28) with 16 EC codewords at M level.
@@ -372,10 +379,18 @@ class Witen_Two_Factor {
     }
 
     private static function qr_gf_mul( int $a, int $b ): int {
+        if ( $a < 0 || $a > 255 || $b < 0 || $b > 255 ) {
+            throw new \InvalidArgumentException( 'QR field operands must be bytes.' );
+        }
         if ( $a === 0 || $b === 0 ) { return 0; }
         return self::QR_GF_EXP[(self::QR_GF_LOG[$a] + self::QR_GF_LOG[$b]) % 255];
     }
 
+    /**
+     * @param list<int> $p1
+     * @param list<int> $p2
+     * @return list<int>
+     */
     private static function qr_gf_poly_mul( array $p1, array $p2 ): array {
         $result = array_fill( 0, count( $p1 ) + count( $p2 ) - 1, 0 );
         for ( $i = 0; $i < count( $p1 ); $i++ ) {
@@ -383,7 +398,7 @@ class Witen_Two_Factor {
                 $result[$i + $j] ^= self::qr_gf_mul( $p1[$i], $p2[$j] );
             }
         }
-        return $result;
+        return array_values( $result );
     }
 
     private static function qr_gf_pow2( int $n ): int {

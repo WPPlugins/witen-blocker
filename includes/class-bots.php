@@ -22,11 +22,12 @@ class Witen_Bots {
     const OPTION_CATALOG = 'witen_bot_catalog';
     const SCHEMA_VERSION = 'witen.bot-data/v1';
 
-    /** @var array|null Cached bot definitions */
+    /** @var array<string,array<string,mixed>>|null Cached bot definitions */
     private static $bots = null;
 
     /**
      * Get all known bot definitions.
+     * @return array<string,array<string,mixed>>
      */
     public static function get_all_bots(): array {
         if ( self::$bots === null ) {
@@ -38,7 +39,10 @@ class Witen_Bots {
         return self::$bots;
     }
 
-    /** Validate and atomically install a collector bot catalog. */
+    /**
+     * Validate and atomically install a collector bot catalog.
+     * @param array<string,mixed> $payload
+     */
     public static function install_catalog( array $payload ): bool {
         $temporary = Witen_Filesystem::temporary_file( 'witen-bot-catalog' );
         if ( $temporary === '' ) {
@@ -63,6 +67,9 @@ class Witen_Bots {
         return true;
     }
 
+    /**
+     * @return array{}|array{dataset_version:string,generated_at:int,last_fetch:int}
+     */
     public static function get_catalog_metadata(): array {
         $catalog = get_option( self::OPTION_CATALOG, [] );
         return is_array( $catalog ) ? [
@@ -78,24 +85,26 @@ class Witen_Bots {
 
     /**
      * Get bots the user has explicitly allowed.
+     * @return list<string>
      */
     public static function get_allowed_bots(): array {
         $allowed = get_option( self::OPTION_ALLOWED, [] );
         if ( ! is_array( $allowed ) ) {
             $allowed = [];
         }
-        return $allowed;
+        return array_values( array_filter( $allowed, 'is_string' ) );
     }
 
     /**
      * Get bots the user has explicitly blocked.
+     * @return list<string>
      */
     public static function get_blocked_bots(): array {
         $blocked = get_option( self::OPTION_BLOCKED, [] );
         if ( ! is_array( $blocked ) ) {
             $blocked = [];
         }
-        return $blocked;
+        return array_values( array_filter( $blocked, 'is_string' ) );
     }
 
     /**
@@ -143,6 +152,7 @@ class Witen_Bots {
     /**
      * Get all IP prefixes that should be auto-allowlisted based on bot toggles.
      * Returns flat array of CIDR strings.
+     * @return list<string>
      */
     public static function get_auto_allowlist_cidrs(): array {
         $bots    = self::get_all_bots();
@@ -167,6 +177,7 @@ class Witen_Bots {
 
     /**
      * Get all non-authoritative bot names (require UA + rDNS confirmation).
+     * @return list<string>
      */
     public static function get_non_authoritative_bots(): array {
         $bots   = self::get_all_bots();
@@ -217,6 +228,7 @@ class Witen_Bots {
 
     /**
      * Check if an IP is inside any of the given CIDR prefixes.
+     * @param list<string> $cidrs
      */
     public static function ip_in_cidr_list( string $ip, array $cidrs ): bool {
         foreach ( $cidrs as $cidr ) {
@@ -278,6 +290,7 @@ class Witen_Bots {
 
     /**
      * Get bot categories for UI grouping.
+     * @return array<string,array{label:string,bots:list<string>,default:string,description:string}>
      */
     public static function get_categories(): array {
         $categories = [

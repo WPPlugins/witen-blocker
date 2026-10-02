@@ -96,6 +96,7 @@ class Witen_Scheduler {
      * option-write bug (SQLi, options injection, etc.) would become direct
      * remote code execution. The hook name is the only thing read from the
      * DB; the callable is resolved here in code.
+     * @return array<string,array{0:string,1:string}>
      */
     private static function loopback_handlers(): array {
         return ( new Witen_Scheduler_Policy() )->handlers();

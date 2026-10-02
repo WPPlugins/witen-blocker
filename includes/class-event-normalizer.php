@@ -8,7 +8,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Witen_Event_Normalizer {
-    /** @param array<string,mixed> $event @param array<string,mixed> $server */
+    /**
+     * @param array<string,mixed> $event
+     * @param array<string,mixed> $server
+     * @return array<string,mixed>|null
+     */
     public function normalize( array $event, array $server ): ?array {
         $ip = $this->text( $event['ip'] ?? '' );
         $ip = trim( $ip ?? '' );
@@ -63,7 +67,10 @@ final class Witen_Event_Normalizer {
         return $event;
     }
 
-	/** @return array<int,array{classifier:string,confidence:float,attributes:array<string,string>}> */
+	/**
+	 * @return array<int,array{classifier:string,confidence:float,attributes:array<string,string>}>
+	 * @param mixed $hits
+	 */
 	private function semantic_evidence( $hits ): array {
 		if ( ! is_array( $hits ) ) { return []; }
 		$normalized = [];
@@ -83,10 +90,16 @@ final class Witen_Event_Normalizer {
 		return $normalized;
 	}
 
+    /**
+     * @param mixed $value
+     */
     private function bounded_text( $value, int $limit ): string {
         return substr( sanitize_text_field( $this->text( $value ) ?? '' ), 0, $limit );
     }
 
+    /**
+     * @param mixed $value
+     */
     private function text( $value ): ?string {
         return is_scalar( $value ) || $value === null ? (string) $value : null;
     }

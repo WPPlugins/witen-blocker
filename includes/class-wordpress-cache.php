@@ -22,6 +22,9 @@ final class Witen_WordPress_Cache extends \Witen\Cache\FileCache {
         return $entry === null ? null : max( 0, time() - $entry['time'] );
     }
 
+    /**
+     * @return array{status:string,updated_at?:int,expires_at?:int,body?:string}
+     */
     public function snapshot( string $key, int $maximumBytes = 8388608, ?int $now = null ): array {
         if ( $maximumBytes < 1 || $maximumBytes > 16777216 ) {
             throw new \InvalidArgumentException( 'Invalid cache snapshot size.' );
@@ -59,7 +62,10 @@ final class Witen_WordPress_Cache extends \Witen\Cache\FileCache {
         }
     }
 
-    /** Delete only this lease; an expired worker must not remove its successor. */
+    /**
+     * Delete only this lease; an expired worker must not remove its successor.
+     * @param array<string,mixed> $value
+     */
     private function remove_lock( string $name, array $value ): bool {
         global $wpdb;
         // Options have no compare-and-delete API. Including the serialized
@@ -110,6 +116,9 @@ final class Witen_WordPress_Cache extends \Witen\Cache\FileCache {
         return update_option( self::OPTION, $cache, false ) || get_option( self::OPTION ) === $cache;
     }
 
+    /**
+     * @return array{time:non-negative-int,value:string}|null
+     */
     private function entry( string $key ): ?array {
         $cache = get_option( self::OPTION, [] );
         if ( ! is_array( $cache ) || ( $cache['scope'] ?? '' ) !== $this->scope ) {
@@ -118,6 +127,6 @@ final class Witen_WordPress_Cache extends \Witen\Cache\FileCache {
         $entries = $cache['entries'] ?? null;
         $entry = is_array( $entries ) ? ( $entries[ hash( 'sha256', $key ) ] ?? null ) : null;
         return is_array( $entry ) && is_string( $entry['value'] ?? null ) && is_int( $entry['time'] ?? null )
-            && $entry['time'] <= time() ? $entry : null;
+            && $entry['time'] >= 0 && $entry['time'] <= time() ? $entry : null;
     }
 }

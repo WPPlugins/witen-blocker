@@ -4,7 +4,7 @@ Tags: security, firewall, blocklist, brute-force, spam
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.48
+Stable tag: 0.6.49
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -124,13 +124,13 @@ Deactivation preserves settings. Uninstall removes Witen options, transients, sc
 
 == Changelog ==
 
-= 0.6.48 =
-* Block avatar URL injection in comment authors, including REST submissions (Breeze Cache CVE-2026-3844).
-* Preserve spam decisions and prevent premature or duplicate reports.
+= 0.6.49 =
+* Update the bundled Witen SDK to 1.4.7, keeping independent login observation windows and matching Warden's documented capability schema.
+* Preserve the existing WordPress login-defense behavior and settings.
 
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
 
-= 0.6.48 =
-Fixes comment exploit detection and spam moderation.
+= 0.6.49 =
+Maintenance release that updates the bundled SDK. Your settings are unchanged.
