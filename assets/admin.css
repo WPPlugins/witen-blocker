@@ -16,6 +16,9 @@ a.witen-stat-link:hover .witen-stat-value { color: #2271b1; }
     font-size: 11px; font-weight: 600; }
 .witen-badge-danger { background: #fde8e8; color: #9b1c1c; }
 .witen-badge-safe { background: #def7ec; color: #03543f; }
+.witen-badge-neutral { background: #f0f0f1; color: #50575e; }
+.witen-card > summary { cursor: pointer; font-weight: 600; }
+.witen-card > summary:focus-visible { outline: 2px solid #2271b1; outline-offset: 4px; }
 .witen-table { width: 100%; border-collapse: collapse; }
 .witen-table th, .witen-table td { padding: 8px 12px; text-align: left;
     border-bottom: 1px solid #eee; }

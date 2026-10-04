@@ -129,7 +129,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.49';
+	const PLUGIN_VERSION     = '0.6.50';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     const BACKGROUND_HOOK    = 'witen_background_maintenance';
@@ -160,21 +160,27 @@ class Witen_Core {
     const PROBE_MAX_FAILURES   = 3;
 
     private function get_login_window_sec(): int {
-        $override = get_option( self::OPTION_PREFIX . 'login_window_sec_override', null );
-        if ( $override !== null && $override !== '' ) { return max( 1, (int) $override ); }
-        return self::LOGIN_WINDOW_SEC;
+        return self::resolve_login_setting( 'LOGIN_WINDOW_SEC', 'login_window_sec', self::LOGIN_WINDOW_SEC );
     }
 
     private function get_login_max_failures(): int {
-        $override = get_option( self::OPTION_PREFIX . 'login_max_failures_override', null );
-        if ( $override !== null && $override !== '' ) { return max( 1, (int) $override ); }
-        return self::LOGIN_MAX_FAILURES;
+        return self::resolve_login_setting( 'LOGIN_MAX_FAILURES', 'login_max_failures', self::LOGIN_MAX_FAILURES );
     }
 
     private function get_login_ban_sec(): int {
-        $override = get_option( self::OPTION_PREFIX . 'login_ban_sec_override', null );
-        if ( $override !== null && $override !== '' ) { return max( 1, (int) $override ); }
-        return self::LOGIN_BAN_SEC;
+        return self::resolve_login_setting( 'LOGIN_BAN_SEC', 'login_ban_sec', self::LOGIN_BAN_SEC );
+    }
+
+    /** Resolve the same effective limits for enforcement and administration. */
+    public static function resolve_login_setting( string $constant_name, string $option_suffix, int $default ): int {
+        $constant = 'WITEN_' . $constant_name;
+        $values = [ get_option( self::OPTION_PREFIX . $option_suffix . '_override', null ), defined( $constant ) ? constant( $constant ) : null ];
+        foreach ( $values as $value ) {
+            if ( is_int( $value ) || ( is_string( $value ) && preg_match( '/^-?[0-9]+$/D', $value ) ) ) {
+                return max( 1, (int) $value );
+            }
+        }
+        return $default;
     }
 
     const TRANSIENT_LOGIN_WINDOW = 'witen_login_window';
@@ -1188,7 +1194,7 @@ class Witen_Core {
 
 		$profile = (string) get_option( self::OPTION_PREFIX . 'blocklist_profile', 'wordpress' );
 		$allowed = [ 'wordpress', 'ssh', 'global', 'correlated' ];
-		if ( ! in_array( $profile, $allowed, true ) || ( $profile !== 'wordpress' && ! $this->is_pro() ) ) { $profile = 'wordpress'; }
+		if ( ! in_array( $profile, $allowed, true ) || ! $this->can_use_blocklist_profile( $profile ) ) { $profile = 'wordpress'; }
 		$strictness = (string) get_option( self::OPTION_PREFIX . 'blocklist_strictness', 'balanced' );
 		if ( ! in_array( $strictness, [ 'conservative', 'balanced', 'broad', 'aggressive' ], true ) ) { $strictness = 'balanced'; }
 		$response = wp_remote_get( $this->collector_url . '/api/v1/blocklist-profiles/' . rawurlencode( $profile ) . '?limit=' . self::HOT_BLOCKLIST_SIZE . '&strictness=' . rawurlencode( $strictness ), [
@@ -1210,7 +1216,7 @@ class Witen_Core {
 		$data=json_decode((string)wp_remote_retrieve_body($response),true,16);
 		$profile=is_array($data)?(string)($data['profile']??''):'';
 		$updated_at=is_array($data)&&is_numeric($data['updated_at']??null)?(int)$data['updated_at']:-1;
-		if(!is_array($data)||($data['schema']??'')!=='witen.blocklist-profile/v1'||$updated_at<0||!in_array($profile,[ 'wordpress','ssh','global','correlated' ],true)||($profile!=='wordpress'&&!$this->is_pro())){return false;}
+		if(!is_array($data)||($data['schema']??'')!=='witen.blocklist-profile/v1'||$updated_at<0||!in_array($profile,[ 'wordpress','ssh','global','correlated' ],true)||!$this->can_use_blocklist_profile($profile)){return false;}
 		$stored_profile=get_option(self::OPTION_PREFIX.'blocklist_profile',null);
 		$local_updated_at=(int)get_option(self::BLOCKLIST_PROFILE_UPDATED_OPTION,0);
 		// updated_at=0 means the collector has no explicit selection and is
@@ -1259,7 +1265,7 @@ class Witen_Core {
 	}
 
 	public function update_blocklist_profile_selection(string $profile): bool {
-		if(!in_array($profile,[ 'wordpress','ssh','global','correlated' ],true)||($profile!=='wordpress'&&!$this->is_pro())||$this->collector_url===''||$this->api_key===''){return false;}
+		if(!in_array($profile,[ 'wordpress','ssh','global','correlated' ],true)||!$this->can_use_blocklist_profile($profile)||$this->collector_url===''||$this->api_key===''){return false;}
 		$body = wp_json_encode( [ 'profile' => $profile ] );
 		if ( $body === false ) { return false; }
 		$response=wp_remote_request($this->collector_url.'/api/v1/blocklist-profile-selections/'.rawurlencode($this->get_reporting_sensor_id()),[ 'method'=>'PUT','timeout'=>10,'redirection'=>0,'headers'=>[ 'Authorization'=>'Bearer '.$this->api_key,'Accept'=>'application/json','Content-Type'=>'application/json' ],'body'=>$body ]);
@@ -1271,7 +1277,7 @@ class Witen_Core {
 	}
 
 	public function store_local_blocklist_profile_selection(string $profile, ?int $updated_at=null): bool {
-		if(!in_array($profile,[ 'wordpress','ssh','global','correlated' ],true)||($profile!=='wordpress'&&!$this->is_pro())){return false;}
+		if(!in_array($profile,[ 'wordpress','ssh','global','correlated' ],true)||!$this->can_use_blocklist_profile($profile)){return false;}
 		update_option(self::OPTION_PREFIX.'blocklist_profile',$profile,false);
 		update_option(self::BLOCKLIST_PROFILE_UPDATED_OPTION,max(1,$updated_at??time()),false);
 		return true;
@@ -3023,6 +3029,25 @@ class Witen_Core {
 
     public function is_pro(): bool {
         return $this->license_tier === 'pro' || $this->license_tier === 'selfhost' || $this->license_tier === 'admin';
+    }
+
+    /**
+     * Mirrors the collector's entitlement: the WordPress profile is on every
+     * plan, SSH and global come with any paid plan (Growth maps to the
+     * starter tier), and correlated is Pro and above.
+     */
+    public function can_use_blocklist_profile( string $profile ): bool {
+        switch ( $profile ) {
+            case 'wordpress':
+                return true;
+            case 'ssh':
+            case 'global':
+                return $this->is_pro() || $this->license_tier === 'starter';
+            case 'correlated':
+                return $this->is_pro();
+            default:
+                return false;
+        }
     }
 
     public function has_feature( string $feature ): bool {

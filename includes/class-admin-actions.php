@@ -84,6 +84,26 @@ final class Witen_Admin_Actions {
     }
 
     /**
+     * Save local login policy independently of connection and developer settings.
+     * @param array<string,mixed> $input
+     * @return array{0:string,1:string}
+     */
+    public function save_login_limits( array $input ): array {
+        $options = [
+            'login_window_sec' => 'witen_login_window_sec_override',
+            'login_max_failures' => 'witen_login_max_failures_override',
+            'login_ban_sec' => 'witen_login_ban_sec_override',
+        ];
+        $input = array_intersect_key( $input, $options );
+        $error = $this->validate_settings_input( $input );
+        if ( $error !== null ) {
+            return [ 'error', $error ];
+        }
+        $this->save_integer_options( $input, array_intersect_key( $options, $input ) );
+        return [ 'success', 'Login limits saved.' ];
+    }
+
+    /**
      * Persist developer settings and return the validation notice, if any.
      *
      * @param array<string,mixed> $input
@@ -111,11 +131,7 @@ final class Witen_Admin_Actions {
         // Never accept operational credentials through an HTML form. Existing
         // legacy wts- options are migrated by Witen_Sensor_Enrollment, but new
         // installations must use a one-time enrollment token.
-        $this->save_integer_options( $input, [
-            'login_window_sec'   => 'witen_login_window_sec_override',
-            'login_max_failures' => 'witen_login_max_failures_override',
-            'login_ban_sec'      => 'witen_login_ban_sec_override',
-        ] );
+        $this->save_login_limits( $input );
         update_option( 'witen_asn_enabled', ! empty( $input['asn_enabled'] ) );
 
         $api_key = defined( 'WITEN_SENSOR_CREDENTIAL' )

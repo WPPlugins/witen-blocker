@@ -31,6 +31,9 @@ class Witen_Two_Factor {
     const REVEAL_NONCE_ACTION = 'witen_2fa_reveal';
 
     const MAX_2FA_FAILURES   = 5;     // max failures before lockout
+
+    /** Request-local only: never reveal enrollment before password verification. */
+    private static bool $show_login_challenge = false;
     const LOCKOUT_BASE_SEC   = 60;    // base lockout (1 min), doubles each time
 
     const TOTP_TIME_STEP     = 30;
@@ -759,6 +762,7 @@ class Witen_Two_Factor {
      * Add a TOTP input field to the WordPress login form.
      */
     public static function add_totp_field(): void {
+        if ( ! self::$show_login_challenge ) { return; }
         ?>
         <p>
             <label for="witen_totp_code">
@@ -770,7 +774,7 @@ class Witen_Two_Factor {
             </label>
         </p>
         <p class="description" style="margin-bottom: 16px;">
-            <?php esc_html_e( 'If 2FA is enabled, enter a six-digit authenticator code or a ten-character recovery code. Leave blank if you have not set up 2FA.', 'witen-blocker' ); ?>
+            <?php esc_html_e( 'Enter your password again and a six-digit authenticator code or a ten-character recovery code to finish signing in.', 'witen-blocker' ); ?>
         </p>
         <?php
     }
@@ -787,6 +791,7 @@ class Witen_Two_Factor {
      * @return WP_User|WP_Error|null
      */
     public static function check_totp_on_login( $user, string $username, string $password ) {
+        self::$show_login_challenge = false;
         if ( ! $user instanceof WP_User ) {
             return $user;
         }
@@ -794,6 +799,8 @@ class Witen_Two_Factor {
         if ( ! self::is_enabled( $user->ID ) ) {
             return $user;
         }
+
+        self::$show_login_challenge = true;
 
         // Check exponential backoff lockout.
         $lockout = (int) get_user_meta( $user->ID, self::META_FAIL_LOCKOUT, true );
@@ -945,7 +952,7 @@ class Witen_Two_Factor {
         $secret  = self::get_user_secret( $profile_user->ID );
 
         ?>
-        <h2><?php esc_html_e( 'Witen — Two-Factor Authentication', 'witen-blocker' ); ?></h2>
+        <h2 id="witen-2fa"><?php esc_html_e( 'Witen — Two-Factor Authentication', 'witen-blocker' ); ?></h2>
         <table class="form-table">
             <tr>
                 <th scope="row"><?php esc_html_e( 'Two-Factor Status', 'witen-blocker' ); ?></th>

@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name: Witen Blocker
- * Description: Blocks abusive requests with Witen threat intelligence and optional local Warden enforcement.
- * Version:     0.6.49
+ * Plugin Name: Witen Blocker — Login Lockout, 2FA & AI Crawler Blocking
+ * Description: Login lockout, 2FA, AI crawler and bot control, comment spam checks, and file scans. Local protection works without an account.
+ * Version:     0.6.50
  * Requires at least: 6.2
  * Requires PHP: 8.1
  * Author:      Witen Labs
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 if ( ! defined( 'WITEN_PLUGIN_VERSION' ) ) {
-    define( 'WITEN_PLUGIN_VERSION', '0.6.49' );
+    define( 'WITEN_PLUGIN_VERSION', '0.6.50' );
 }
 
 $witen_autoloader = __DIR__ . '/vendor/autoload.php';

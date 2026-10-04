@@ -1,5 +1,15 @@
 === Witen Blocker Changelog ===
 
+= 0.6.50 =
+* Allow Starter and Growth plans to select global and SSH threat feeds consistently in settings and service synchronization.
+* Group controls into Dashboard, Firewall, Login, Scan, and Settings while keeping existing page links working.
+* Guide first-time activations to local protection and optional setup, with connection details in expandable diagnostics.
+* Show the two-factor field only after password verification for accounts using it. Passwords are never retained between attempts.
+* Translate more admin labels and show unscanned file integrity accurately.
+* Make login limits editable on production sites and apply wp-config.php login constants consistently.
+* Show active local protection and bundled bot identities without requiring an account.
+* Add Settings and recovery links, a deactivation warning, and a warning for unverified proxy addresses.
+
 = 0.6.49 =
 * Bundle Witen SDK 1.4.7 with independent login observation windows, generic login outcomes, and capability discovery matching Warden's documented schema.
 
