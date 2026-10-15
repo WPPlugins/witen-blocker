@@ -41,6 +41,8 @@ class Witen_Admin {
 		add_action( 'admin_post_witen_htaccess_toggle', [ $this, 'handle_htaccess_toggle' ] );
 		add_action( 'admin_post_witen_save_advanced', [ $this, 'handle_save_advanced' ] );
 		add_action( 'admin_post_witen_save_htaccess', [ $this, 'handle_save_htaccess' ] );
+		add_action( 'admin_post_witen_save_trusted_proxies', [ $this, 'handle_save_trusted_proxies' ] );
+		add_action( 'admin_notices', [ $this, 'render_trusted_proxy_notice' ] );
     }
 
     // ----------------------------------------------------------------
@@ -225,10 +227,13 @@ class Witen_Admin {
                     <div class="witen-stat-label">Events Recorded</div>
                 </a>
                 <?php if ( class_exists( 'Witen_Spam' ) ) : ?>
-                <div class="witen-stat<?php echo Witen_Spam::get_total_blocked() > 0 ? ' good' : ''; ?>">
+                <a href="<?php echo esc_url( admin_url( 'edit-comments.php?comment_status=spam' ) ); ?>" class="witen-stat witen-stat-link<?php echo Witen_Spam::get_total_blocked() > 0 ? ' good' : ''; ?>">
                     <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( Witen_Spam::get_total_blocked() ) ); ?></div>
                     <div class="witen-stat-label">Comments Marked as Spam</div>
-                </div>
+                </a>
+                <p class="description" style="flex-basis: 100%; margin: -12px 0 4px;">
+                    <?php esc_html_e( 'Total comments marked as spam by Witen over time. Select the count to open the Spam folder. Deleting or approving comments does not reset this count.', 'witen-blocker' ); ?>
+                </p>
                 <?php endif; ?>
                 <?php if ( $net ) : ?>
                 <div class="witen-stat witen-network-stat">
@@ -550,6 +555,35 @@ class Witen_Admin {
         exit;
     }
 
+    /** Save trusted proxy mode, networks, and operator header after SDK validation. */
+    public function handle_save_trusted_proxies(): void {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_save_trusted_proxies', '_witen_nonce' );
+        $input = [];
+        foreach ( [ 'mode', 'networks', 'header', 'worker_zones' ] as $field ) {
+            $key = 'trusted_proxy_' . $field;
+            if ( isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ) {
+                // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- validated by TrustedProxyPolicy before storage; networks are multi-line.
+                $input[ $field ] = wp_unslash( $_POST[ $key ] );
+            }
+        }
+        set_transient( 'witen_admin_notice', Witen_Client_Ip_Resolver::save_settings( $input ), 30 );
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ) );
+        exit;
+    }
+
+    /** Persistent notice after migrating a removed X-Real-IP trust setting that lacked proxy addresses. */
+    public function render_trusted_proxy_notice(): void {
+        if ( ! current_user_can( self::CAPABILITY ) || ! Witen_Client_Ip_Resolver::needs_networks_notice() ) {
+            return;
+        }
+        echo '<div class="notice notice-warning"><p><strong>' . esc_html__( 'Witen needs your reverse proxy addresses.', 'witen-blocker' ) . '</strong> '
+            . esc_html__( 'Witen no longer trusts X-Real-IP from every sender, because any visitor could set it to dodge a ban or get someone else banned. Until you enter the addresses of your own proxy, visitors are recorded at the proxy address and are not banned.', 'witen-blocker' )
+            . ' <a href="' . esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings#witen-trusted-proxies' ) ) . '">' . esc_html__( 'Add proxy addresses', 'witen-blocker' ) . '</a></p></div>';
+    }
+
     /** Save local login policy in production without enabling connection overrides. */
     public function handle_save_login_limits(): void {
         if ( ! current_user_can( self::CAPABILITY ) ) {
@@ -606,7 +640,7 @@ class Witen_Admin {
         }
         delete_transient( 'witen_admin_notice' );
 
-        $type    = $notice[0] === 'success' ? 'success' : 'error';
+        $type    = in_array( $notice[0], [ 'success', 'warning' ], true ) ? $notice[0] : 'error';
         $message = wp_kses( $notice[1] ?? '', [ 'strong' => [] ] );
         echo '<div class="notice notice-' . esc_attr( $type ) . ' is-dismissible"><p>' . wp_kses( $message, [ 'strong' => [] ] ) . '</p></div>';
     }
@@ -929,18 +963,7 @@ class Witen_Admin {
 
             <?php $this->render_login_limits(); ?>
 
-            <?php
-            // Warn without trusting spoofable headers or making any network request.
-            $remote = isset( $_SERVER['REMOTE_ADDR'] ) && is_string( $_SERVER['REMOTE_ADDR'] )
-                ? filter_var( wp_unslash( $_SERVER['REMOTE_ADDR'] ), FILTER_VALIDATE_IP ) : false;
-            $forwarded = ! empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) || ! empty( $_SERVER['HTTP_X_REAL_IP'] ) || ! empty( $_SERVER['HTTP_CF_CONNECTING_IP'] );
-            if ( $remote !== false && $forwarded && $core->get_client_ip() === $remote ) : ?>
-            <div class="notice notice-warning inline">
-                <p><strong><?php esc_html_e( 'Check your reverse proxy configuration', 'witen-blocker' ); ?></strong></p>
-                <p><?php esc_html_e( 'Forwarded headers are present, but no trusted client address was verified. Witen is using the connection address:', 'witen-blocker' ); ?> <code><?php echo esc_html( $remote ); ?></code>.</p>
-                <p><?php esc_html_e( 'If this is your proxy address, ask your host to configure the web server to pass the real visitor address as REMOTE_ADDR, restricted to your known proxies. Otherwise login bans may affect everyone using the proxy. Do not trust headers from arbitrary visitors.', 'witen-blocker' ); ?></p>
-            </div>
-            <?php endif; ?>
+            <?php $this->render_trusted_proxies( $core ); ?>
 
             <?php if ( $dev_mode ) : ?>
             <div class="witen-card" style="margin-top: 16px;">
@@ -1799,6 +1822,57 @@ class Witen_Admin {
             </div>
             <?php $this->render_login_limits(); $this->render_login_slug(); ?>
         </div>
+        <?php
+    }
+
+    /** Trusted proxy settings, with a warning driven by how this very request resolved. */
+    private function render_trusted_proxies( Witen_Core $core ): void {
+        $settings = Witen_Client_Ip_Resolver::settings();
+        $result = $core->client_ip_result();
+        $modes = [
+            'auto'   => __( 'Recognize CDNs and my proxies (recommended)', 'witen-blocker' ),
+            'custom' => __( 'Only my proxies', 'witen-blocker' ),
+            'off'    => __( 'Trust no proxy', 'witen-blocker' ),
+        ];
+        $headers = [
+            'x-forwarded-for' => 'X-Forwarded-For',
+            'forwarded'       => 'Forwarded (RFC 7239)',
+            'x-real-ip'       => 'X-Real-IP',
+        ];
+        $signals = array_intersect( $result->signals, [ 'forwarded_from_untrusted', 'cdn_peer_untrusted', 'trusted_without_client' ] );
+        ?>
+            <div class="witen-card" id="witen-trusted-proxies">
+                <h2><?php esc_html_e( 'Trusted proxies', 'witen-blocker' ); ?></h2>
+                <p><?php esc_html_e( 'Witen bans the visitor, never the proxy in front of them. It reads a CDN\'s visitor header only from that CDN\'s published addresses (Cloudflare, Fastly, CloudFront, Akamai, and Bunny), and a forwarding header only from the proxies you list here. Every other visitor is recorded at its connection address, and spoofed client-IP headers are reported as evidence.', 'witen-blocker' ); ?></p>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <?php wp_nonce_field( 'witen_save_trusted_proxies', '_witen_nonce' ); ?>
+                    <input type="hidden" name="action" value="witen_save_trusted_proxies">
+                    <table class="form-table">
+                        <tr><th scope="row"><label for="witen_trusted_proxy_mode"><?php esc_html_e( 'Mode', 'witen-blocker' ); ?></label></th><td><select id="witen_trusted_proxy_mode" name="trusted_proxy_mode">
+                        <?php foreach ( $modes as $mode_id => $mode_label ) : ?>
+                            <option value="<?php echo esc_attr( $mode_id ); ?>" <?php selected( $settings['mode'], $mode_id ); ?>><?php echo esc_html( $mode_label ); ?></option>
+                        <?php endforeach; ?>
+                        </select></td></tr>
+                        <tr><th scope="row"><label for="witen_trusted_proxy_networks"><?php esc_html_e( 'Your proxy addresses', 'witen-blocker' ); ?></label></th><td><textarea id="witen_trusted_proxy_networks" name="trusted_proxy_networks" rows="4" cols="40" placeholder="127.0.0.1&#10;10.0.0.0/24"><?php echo esc_textarea( implode( "\n", $settings['networks'] ) ); ?></textarea>
+                        <p class="description"><?php esc_html_e( 'One address or CIDR per line: your own reverse proxy or load balancer, such as 127.0.0.1 for nginx on this server. Leave empty when no proxy sits in front of WordPress. Ranges broader than /8 (IPv4) or /16 (IPv6) are refused.', 'witen-blocker' ); ?></p></td></tr>
+                        <tr><th scope="row"><label for="witen_trusted_proxy_header"><?php esc_html_e( 'Header your proxy sets', 'witen-blocker' ); ?></label></th><td><select id="witen_trusted_proxy_header" name="trusted_proxy_header">
+                        <?php foreach ( $headers as $header_id => $header_label ) : ?>
+                            <option value="<?php echo esc_attr( $header_id ); ?>" <?php selected( $settings['header'], $header_id ); ?>><?php echo esc_html( $header_label ); ?></option>
+                        <?php endforeach; ?>
+                        </select><p class="description"><?php esc_html_e( 'Read only from the addresses above, right to left past your own proxies.', 'witen-blocker' ); ?></p></td></tr>
+                        <tr><th scope="row"><label for="witen_trusted_proxy_worker_zones"><?php esc_html_e( 'Your Cloudflare Worker zones', 'witen-blocker' ); ?></label></th><td><textarea id="witen_trusted_proxy_worker_zones" name="trusted_proxy_worker_zones" rows="2" cols="40" placeholder="shop.example.com"><?php echo esc_textarea( implode( "\n", $settings['worker_zones'] ) ); ?></textarea>
+                        <p class="description"><?php esc_html_e( 'Only if your own Cloudflare Worker fetches this site: one hostname per line, exactly as Cloudflare sends it in CF-Worker. Requests from these Workers use the visitor address Cloudflare provides. Requests from anyone else\'s Worker are recorded with the Worker\'s name and never banned by address.', 'witen-blocker' ); ?></p></td></tr>
+                    </table>
+                    <p class="submit"><button type="submit" class="button button-primary"><?php esc_html_e( 'Save Trusted Proxies', 'witen-blocker' ); ?></button></p>
+                </form>
+                <?php if ( $signals !== [] && $result->ip !== null ) : ?>
+                <div class="notice notice-warning inline">
+                    <p><strong><?php esc_html_e( 'Check your reverse proxy configuration', 'witen-blocker' ); ?></strong></p>
+                    <p><?php esc_html_e( 'Forwarded headers are present, but no trusted client address was verified. Witen is using the connection address:', 'witen-blocker' ); ?> <code><?php echo esc_html( $result->ip ); ?></code>.</p>
+                    <p><?php esc_html_e( 'If this is your proxy address, add it above. Until then, failed logins through it are recorded but never banned, so one visitor cannot lock out everyone behind the proxy. Do not trust headers from arbitrary visitors.', 'witen-blocker' ); ?></p>
+                </div>
+                <?php endif; ?>
+            </div>
         <?php
     }
 

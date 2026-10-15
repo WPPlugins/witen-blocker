@@ -4,7 +4,7 @@
 
 namespace Composer\Autoload;
 
-class ComposerStaticInit0d68b9f89a3fa9a13fb814d02e14dd54
+class ComposerStaticInit3805c346616e71ee66c69b368b4a57a3
 {
     public static $files = array (
         'd8f5087e66b63a509609423fd27d4bc2' => __DIR__ . '/..' . '/witen/witen-php/src/Transport/HttpResponseHeaders.php',
@@ -42,9 +42,12 @@ class ComposerStaticInit0d68b9f89a3fa9a13fb814d02e14dd54
         'Witen\\Security\\BlocklistReport' => __DIR__ . '/..' . '/witen/witen-php/src/Security/BlocklistReport.php',
         'Witen\\Security\\BotCatalog' => __DIR__ . '/..' . '/witen/witen-php/src/Security/BotCatalog.php',
         'Witen\\Security\\BotIdentityVerifier' => __DIR__ . '/..' . '/witen/witen-php/src/Security/BotIdentityVerifier.php',
+        'Witen\\Security\\ClientIpResolver' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ClientIpResolver.php',
+        'Witen\\Security\\ClientIpResult' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ClientIpResult.php',
         'Witen\\Security\\DailyBlockSummary' => __DIR__ . '/..' . '/witen/witen-php/src/Security/DailyBlockSummary.php',
         'Witen\\Security\\DnsResolver' => __DIR__ . '/..' . '/witen/witen-php/src/Security/DnsResolver.php',
         'Witen\\Security\\FileIntegrityMonitor' => __DIR__ . '/..' . '/witen/witen-php/src/Security/FileIntegrityMonitor.php',
+        'Witen\\Security\\HeaderPolicy' => __DIR__ . '/..' . '/witen/witen-php/src/Security/HeaderPolicy.php',
         'Witen\\Security\\IntegrityInventory' => __DIR__ . '/..' . '/witen/witen-php/src/Security/IntegrityInventory.php',
         'Witen\\Security\\LocalAddresses' => __DIR__ . '/..' . '/witen/witen-php/src/Security/LocalAddresses.php',
         'Witen\\Security\\LocalSecurityStore' => __DIR__ . '/..' . '/witen/witen-php/src/Security/LocalSecurityStore.php',
@@ -54,9 +57,15 @@ class ComposerStaticInit0d68b9f89a3fa9a13fb814d02e14dd54
         'Witen\\Security\\MalwareScanner' => __DIR__ . '/..' . '/witen/witen-php/src/Security/MalwareScanner.php',
         'Witen\\Security\\NetworkAddress' => __DIR__ . '/..' . '/witen/witen-php/src/Security/NetworkAddress.php',
         'Witen\\Security\\OperationStatus' => __DIR__ . '/..' . '/witen/witen-php/src/Security/OperationStatus.php',
+        'Witen\\Security\\ProxyDiagnostics' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ProxyDiagnostics.php',
+        'Witen\\Security\\ProxyObservations' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ProxyObservations.php',
+        'Witen\\Security\\ProxyRangeCatalog' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ProxyRangeCatalog.php',
+        'Witen\\Security\\ProxyRangeSnapshot' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ProxyRangeSnapshot.php',
+        'Witen\\Security\\ProxyRangeSource' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ProxyRangeSource.php',
         'Witen\\Security\\QuarantineManager' => __DIR__ . '/..' . '/witen/witen-php/src/Security/QuarantineManager.php',
         'Witen\\Security\\RequestClassifier' => __DIR__ . '/..' . '/witen/witen-php/src/Security/RequestClassifier.php',
         'Witen\\Security\\ThreatNetworkCatalog' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ThreatNetworkCatalog.php',
+        'Witen\\Security\\TrustedProxyPolicy' => __DIR__ . '/..' . '/witen/witen-php/src/Security/TrustedProxyPolicy.php',
         'Witen\\SensorCredential' => __DIR__ . '/..' . '/witen/witen-php/src/SensorCredential.php',
         'Witen\\SensorIdentity' => __DIR__ . '/..' . '/witen/witen-php/src/SensorIdentity.php',
         'Witen\\Transport\\HttpTransport' => __DIR__ . '/..' . '/witen/witen-php/src/Transport/HttpTransport.php',
@@ -72,9 +81,9 @@ class ComposerStaticInit0d68b9f89a3fa9a13fb814d02e14dd54
     public static function getInitializer(ClassLoader $loader)
     {
         return \Closure::bind(function () use ($loader) {
-            $loader->prefixLengthsPsr4 = ComposerStaticInit0d68b9f89a3fa9a13fb814d02e14dd54::$prefixLengthsPsr4;
-            $loader->prefixDirsPsr4 = ComposerStaticInit0d68b9f89a3fa9a13fb814d02e14dd54::$prefixDirsPsr4;
-            $loader->classMap = ComposerStaticInit0d68b9f89a3fa9a13fb814d02e14dd54::$classMap;
+            $loader->prefixLengthsPsr4 = ComposerStaticInit3805c346616e71ee66c69b368b4a57a3::$prefixLengthsPsr4;
+            $loader->prefixDirsPsr4 = ComposerStaticInit3805c346616e71ee66c69b368b4a57a3::$prefixDirsPsr4;
+            $loader->classMap = ComposerStaticInit3805c346616e71ee66c69b368b4a57a3::$classMap;
 
         }, null, ClassLoader::class);
     }

@@ -1,5 +1,18 @@
 === Witen Blocker Changelog ===
 
+= 0.6.51 =
+* Enter your password and optional authenticator or recovery code together on the login form. A valid password awaiting a two-factor code no longer generates failure reports, audit entries, or login lockouts.
+* Show the authenticator QR code, secret, and eight recovery codes during setup. Enable two-factor authentication only after confirming a working authenticator code and saving the recovery codes.
+* Require your current password and an authenticator or recovery code before disabling two-factor authentication, revealing its secret, or generating new recovery codes. Administrators must verify their own identity before resetting another user.
+* Stop bundled background queue dispatch during deactivation and uninstall, before plugin files are removed.
+* Open the Spam folder from the dashboard count and explain that it records comments Witen marked over time.
+* Resolve visitor addresses through Witen SDK 1.6. Cloudflare edges that arrive as IPv4-mapped IPv6 addresses are no longer counted or banned as visitors.
+* Never ban CDN edge addresses or send them for enforcement. Failed logins through an edge are still recorded.
+* Attribute Cloudflare Worker traffic to its Worker zone, so one Worker cannot get a shared Cloudflare address banned.
+* Report spoofed client-IP headers by header name only. Header values are never sent.
+* Replace the setting that trusted proxy headers from any sender with Trusted proxies in Settings. Visitor headers are read only from published CDN ranges or proxies you list. Existing setups migrate on upgrade, and a notice asks for your proxy's addresses when one is needed.
+* Name your own Cloudflare Worker zones, so requests from your Workers keep the real visitor address.
+
 = 0.6.50 =
 * Allow Starter and Growth plans to select global and SSH threat feeds consistently in settings and service synchronization.
 * Group controls into Dashboard, Firewall, Login, Scan, and Settings while keeping existing page links working.

@@ -13,6 +13,9 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 }
 
 require_once __DIR__ . '/includes/class-filesystem.php';
+require_once __DIR__ . '/includes/class-paths.php';
+require_once __DIR__ . '/includes/class-lifecycle.php';
+Witen_Lifecycle::stop_bundled_async_dispatch();
 
 // Uninstall files execute in global scope by WordPress design; these variables are not exposed by the active plugin runtime.
 // phpcs:disable WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound
@@ -57,6 +60,11 @@ $options = [
     'witen_login_slug',
     'witen_htaccess_rules',
     'witen_trusted_proxy_headers',
+    'witen_trusted_proxy_mode',
+    'witen_trusted_proxy_networks',
+    'witen_trusted_proxy_header',
+    'witen_trusted_proxy_notice',
+    'witen_trusted_proxy_worker_zones',
     'witen_file_baseline',
     'witen_file_last_scan',
     'witen_file_stats',

@@ -1,95 +1,101 @@
-=== Witen Blocker — Login Lockout, 2FA & AI Crawler Blocking ===
+=== Witen Blocker — AI Crawler Control, Login Lockout & 2FA ===
 Contributors: witenlabs
-Tags: block ai crawlers, bot blocker, limit login attempts, two factor, login security
+Tags: ai crawlers, gptbot, bot blocker, limit login attempts, ip blocklist
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.50
+Stable tag: 0.6.51
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Stop password guessing, control AI crawlers and other bots, add 2FA, and catch comment spam. Free local protection, no account needed.
+Allow or block GPTBot, ClaudeBot, and every other AI crawler, one by one. Lock out password guessers, add 2FA, and stop comment spam. Free.
 
 == Description ==
 
-Witen Blocker helps protect your WordPress site from password guessing, unwanted bots, and comment spam. Add two-factor authentication, check suspicious file changes, and review detections and blocks in your WordPress dashboard.
+You decide who gets into your WordPress site. Choose which AI crawlers can read your content, lock out bots guessing your password, and stop comment spam. Protection starts the moment you activate it, with no account and no setup wizard.
 
-Start with free local protection. Connect to Witen when you want blocklists informed by attacks seen across participating sites and servers.
+= Choose which AI crawlers read your site =
 
-= Protect your logins =
+Every recognized crawler gets its own allow or block switch. Welcome every AI crawler, block them all, or pick one by one. Nothing is blocked until you choose.
 
-Limit repeated failed login attempts and add two-factor authentication with an authenticator app. Recovery codes give you a way back in if you lose your device.
+Witen Blocker recognizes GPTBot, ChatGPT-User, OAI-SearchBot, ClaudeBot, PerplexityBot, Common Crawl, Meta-ExternalAgent, Amazonbot, and Applebot, plus the major search engines and ten uptime monitors, so a rule for one bot never catches the services you rely on.
 
-= Block known exploit requests =
+robots.txt states your preference; Witen Blocker enforces it. A crawler you block gets an HTTP 403. Crawlers are matched by their published network ranges as well as their user agent, so a scraper pretending to be Googlebot doesn't get Googlebot's pass.
 
-Built-in checks block template traversal and comment exploit requests before they reach the affected WordPress handlers. These checks work without an account. Keep WordPress, themes, and plugins updated as well.
+= Lock out password guessers =
 
-= Decide which bots can visit =
+Five failed logins in five minutes locks the address out for an hour, and you can change all three numbers. Add two-factor sign-in with any authenticator app and printable recovery codes, so a stolen password alone no longer opens your dashboard. Move the login page to an address only you know.
 
-Choose which recognized search crawlers, AI crawlers, and automated clients to allow or block. Manage trusted addresses and review detections before blocking.
+= Block known WordPress exploits =
 
-= Cut down comment spam =
+Template traversal and comment exploit requests are refused before they reach the vulnerable WordPress code. No account needed.
 
-Catch automated submissions with hidden form fields and timing checks. These checks run on your site without sending comment text to a spam service.
+= Stop comment spam without a spam service =
 
-= Find unexpected file changes =
+A hidden field and a timing check catch bots. No comment text ever leaves your site.
 
-Compare WordPress core files with official checksums, monitor changes in your content directory, and scan files for suspicious patterns. Bundled checks work without an account. Connected sites can receive maintained malware catalogs. Review findings before taking action.
+= Catch unexpected file changes =
 
-= Learn from attacks beyond your own site =
+A daily scan checks WordPress core against the official checksums, flags new and changed files, and looks for known malware patterns. Nothing is deleted or changed without you. Connected sites also receive maintained malware catalogs.
 
-The optional Witen service combines security reports from participating sites and servers to identify repeat attackers and maintain shared blocklists. An enrolled site can block listed IPs even if they haven't attacked that site before. Reports are processed centrally; request checks use a local blocklist.
+= Block attackers before they reach you =
 
-Connecting requires a Witen account and security-event sharing. All local features are free, with no trial expiry. Free connected WordPress sites receive a daily threat-feed update without an added data delay. Paid plans add more sites and servers, other feed profiles, and optional off-site backup storage.
+Connect a free Witen account and your site gets blocklists built from attacks seen across every Witen site and server. An address caught attacking other sites is blocked on yours before it tries. Requests are checked against a local copy of the list, so no page load waits on Witen.
 
-= Run on shared hosting or your own server =
+Connecting requires a Witen account and security-event sharing. Every local feature stays free, with no trial expiry. Free connected sites get a daily blocklist update. Paid plans add more sites and servers, other feed profiles, and off-site backup storage.
 
-On shared hosting, matching blocklist requests receive an HTTP 403 response from WordPress. No server administration access is needed. On your own server, the optional Witen Warden agent can enforce IP blocks at the firewall, before blocked traffic reaches PHP.
+= Shared hosting or your own server =
 
-**Get started:** activate Witen Blocker and open **Witen > Dashboard**. Local protection needs no account. Use **Login** for login limits and two-factor setup, and **Firewall > Bots and AI crawlers** to choose which crawlers can visit.
+On shared hosting, blocked requests get an HTTP 403 from WordPress, with no server access needed. On your own Linux server, add the Witen Warden agent and blocks move to the firewall, before the traffic ever reaches PHP.
+
+**Get started:** activate Witen Blocker and open **Witen > Dashboard** to see what's already on. Use **Firewall > Bots and AI crawlers** to choose which crawlers can visit, and **Login** to set up two-factor sign-in.
 
 [Setup guide](https://www.witenlabs.com/docs/wordpress) | [Witen plans](https://www.witenlabs.com/pricing) | [Support](https://wordpress.org/support/plugin/witen-blocker/)
 
 == Installation ==
 
 1. Open **Plugins > Add New Plugin**, search for **Witen Blocker**, and install and activate it. You can also upload the plugin ZIP.
-2. Open **Witen > Login** to review login limits and set up two-factor authentication for your account. In **Firewall**, choose your bot rules and add your own trusted addresses to the never-block list.
-3. To add shared intelligence, create a [Witen account](https://www.witenlabs.com), add your WordPress site from the dashboard, and enter its one-time setup token in **Witen > Settings**. Review the terms and privacy information before connecting.
-4. Check the connection and blocklist status after background maintenance runs.
+2. Open **Witen > Firewall** and add your own IP address to the never-block list. Then choose which bots and AI crawlers to allow.
+3. Open **Witen > Login** to set up two-factor sign-in for your account.
+4. Optional: to add shared blocklists, create a [Witen account](https://www.witenlabs.com), add your WordPress site from the dashboard, and enter its one-time setup token in **Witen > Settings**. Review the terms and privacy information before connecting. The first blocklist arrives after background maintenance runs.
 
 See the [setup guide](https://www.witenlabs.com/docs/wordpress) to connect a local Warden agent or configure your site through wp-config.php.
 
 == Frequently Asked Questions ==
 
+= How is this different from robots.txt? =
+
+robots.txt states your preference, and crawlers that honor it follow it. Witen Blocker enforces your choice: a crawler you block gets an HTTP 403, and a crawler you allow passes. Use both if you like.
+
 = What can I use without an account? =
 
-Login limits, two-factor authentication, comment spam checks, bot controls, file-integrity checks, bundled malware checks, and the .htaccess editor. Connecting to Witen adds hosted intelligence and reporting; it is optional.
+Everything local: AI crawler and bot controls, login lockout, two-factor sign-in, comment spam checks, exploit blocks, file and malware scans, and the .htaccess editor. A Witen account adds shared blocklists and reporting.
 
 = Will it slow down my site? =
 
-Normal request checks use local data and do not wait for a remote service. Updates, reporting, and scans run in background jobs and use server resources. On quiet sites, WordPress cron may wait for a visitor before running jobs.
+No. Request checks use local data and never wait on a remote service. Blocklist updates, reporting, and scans run in background jobs.
 
 = Can I use it alongside another security plugin? =
 
-Check for overlapping two-factor, login, bot, and .htaccess settings. Test your login and site after changes. Keep WordPress, themes, and plugins updated, and maintain a backup.
+Yes. If both plugins handle two-factor, login limits, bot rules, or .htaccess, turn each feature on in one plugin only, then test your login.
 
 = How do I change login limits or recover from a lockout? =
 
-Open **Witen > Login > Login lockout** to set the failure window, failure count, and ban duration. Defaults are 5 failures in 5 minutes and a 1-hour ban. Saved settings override `WITEN_LOGIN_WINDOW_SEC`, `WITEN_LOGIN_MAX_FAILURES`, and `WITEN_LOGIN_BAN_SEC` in wp-config.php. The same controls remain available in Settings.
+Open **Witen > Login > Login lockout** to set the failure window, failure count, and ban duration. Defaults are 5 failures in 5 minutes and a 1-hour ban. Saved settings override `WITEN_LOGIN_WINDOW_SEC`, `WITEN_LOGIN_MAX_FAILURES`, and `WITEN_LOGIN_BAN_SEC` in wp-config.php.
 
-Keep your 2FA recovery codes. If locked out, wait for the ban to expire or follow the [recovery guide](https://www.witenlabs.com/docs/lockout), including WP-CLI and SFTP steps. Deactivation leaves existing .htaccess and Warden firewall rules in place; the guide explains how to remove them.
+Keep your 2FA recovery codes. If you lock yourself out, wait for the ban to expire or follow the [recovery guide](https://www.witenlabs.com/docs/lockout), which covers WP-CLI and SFTP. Deactivating the plugin leaves existing .htaccess and Warden firewall rules in place; the guide shows how to remove them.
 
 = Does a scan finding mean my site is hacked? =
 
-Not necessarily. A changed file or suspicious pattern needs review; legitimate customizations can produce findings. Witen helps identify files to investigate. It does not automatically clean an infected site.
+No. A finding is a file worth a look, and legitimate customizations can trigger one. Witen Blocker shows you which files to check. It doesn't clean an infected site for you.
 
 = What happens if Witen is unavailable? =
 
-Local protection continues. Cached intelligence is usable until it expires, and reports queue for background retries within the limits below. Warden socket mode does not fall back to a direct collector connection.
+Your site stays protected. Local protection keeps running, cached blocklists stay in use until they expire, and reports queue and retry in the background. Sites that report through a local Warden agent wait for Warden rather than reporting to Witen directly.
 
 = Does it support multisite? =
 
-Yes. Each site has its own settings, connection, logs, and jobs, initialized on its first request. The main site's network administrator controls shared .htaccess. User accounts and two-factor setup are network-wide. Connect each site separately if you use a local Warden agent.
+Yes. Each site has its own settings, connection, logs, and jobs. The main site's network administrator controls the shared .htaccess, and user accounts and two-factor setup are network-wide. If you use a local Warden agent, connect each site separately.
 
 == External Services ==
 
@@ -134,14 +140,27 @@ Deactivation preserves settings and existing .htaccess and Warden firewall rules
 
 == Screenshots ==
 
-1. Protection active on an unconnected WordPress installation, with optional two-factor, crawler and account setup.
+1. Protection active on an unconnected WordPress installation, with optional two-factor, crawler, and account setup.
 2. Per-crawler AI policies: choose which recognized crawlers are allowed or blocked.
-3. Login limits, two-factor setup links and a custom login address in one place.
+3. Login limits, two-factor setup links, and a custom login address in one place.
 4. File integrity and malware scan controls, with unscanned state shown accurately.
 
 Screenshots use an isolated test installation with demonstration accounts, not customer data.
 
 == Changelog ==
+
+= 0.6.51 =
+* Enter your password and optional authenticator or recovery code together on the login form. A valid password awaiting a two-factor code no longer generates failure reports, audit entries, or login lockouts.
+* Show the authenticator QR code, secret, and eight recovery codes during setup. Enable two-factor authentication only after confirming a working authenticator code and saving the recovery codes.
+* Require your current password and an authenticator or recovery code before disabling two-factor authentication, revealing its secret, or generating new recovery codes. Administrators must verify their own identity before resetting another user.
+* Stop bundled background queue dispatch during deactivation and uninstall, before plugin files are removed.
+* Open the Spam folder from the dashboard count and explain that it records comments Witen marked over time.
+* Resolve visitor addresses through Witen SDK 1.6. Cloudflare edges that arrive as IPv4-mapped IPv6 addresses are no longer counted or banned as visitors.
+* Never ban CDN edge addresses or send them for enforcement. Failed logins through an edge are still recorded.
+* Attribute Cloudflare Worker traffic to its Worker zone, so one Worker cannot get a shared Cloudflare address banned.
+* Report spoofed client-IP headers by header name only. Header values are never sent.
+* Replace the setting that trusted proxy headers from any sender with Trusted proxies in Settings. Visitor headers are read only from published CDN ranges or proxies you list. Existing setups migrate on upgrade, and a notice asks for your proxy's addresses when one is needed.
+* Name your own Cloudflare Worker zones, so requests from your Workers keep the real visitor address.
 
 = 0.6.50 =
 * Allow Starter and Growth plans to select global and SSH threat feeds consistently in settings and service synchronization.
@@ -154,13 +173,9 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 * Show active local protection and bundled bot identities without requiring an account.
 * Add Settings and recovery links, a deactivation warning, and a warning for unverified proxy addresses.
 
-= 0.6.49 =
-* Update the bundled Witen SDK to 1.4.7, keeping independent login observation windows and matching Warden's documented capability schema.
-* Preserve the existing WordPress login-defense behavior and settings.
-
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
 
-= 0.6.50 =
-Review login limits in Settings. Login constants now take effect when no saved override exists. Existing settings and connection details are preserved.
+= 0.6.51 =
+Set up 2FA in your profile, save recovery codes, and confirm your authenticator. Existing 2FA settings stay intact. Review Trusted proxies in Settings: headers are trusted only from published CDN ranges or proxies you list. Add your proxy's addresses if you relied on X-Real-IP.

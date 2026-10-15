@@ -8,6 +8,61 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Witen_Event_Normalizer {
+    /** Proxy fields from the SDK resolver and the format each must match. */
+    const PROXY_FIELDS = [
+        'provider'            => '/^[a-z][a-z0-9_-]{1,31}$/D',
+        'proxy_class'         => '/^(?:cdn_edge|edge_compute_egress|client_egress|operator_proxy)$/D',
+        'edge_ip'             => 'ip',
+        'client_ip_resolved'  => 'ip',
+        'request_id'          => '/^[A-Za-z0-9._:=+\/-]{1,128}$/D',
+        'edge_location'       => '/^[A-Za-z0-9._-]{1,32}$/D',
+        'edge_server'         => '/^[A-Za-z0-9._:=+\/-]{1,128}$/D',
+        'edge_loop_count'     => '/^\d{1,3}$/D',
+        'provider_region'     => '/^[A-Z0-9-]{1,8}$/D',
+        'provider_country'    => '/^[A-Z][A-Z0-9]$/D',
+        'edge_compute_tenant' => '/^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/D',
+        'provider_tls_ja3'    => '/^[0-9a-f]{32}$/D',
+        'provider_tls_ja4'    => '/^[a-z0-9]{10}_[0-9a-f]{12}_[0-9a-f]{12}$/D',
+        'header_spoof'        => 'names',
+        'provider_supplied'   => 'fields',
+    ];
+
+    /**
+     * Keep only well-formed proxy fields. header_spoof holds header names, never values.
+     *
+     * @param array<string,mixed> $fields
+     * @return array<string,string|array<int,string>>
+     */
+    public function proxy_fields( array $fields ): array {
+        $kept = [];
+        foreach ( self::PROXY_FIELDS as $field => $rule ) {
+            $value = $fields[ $field ] ?? null;
+            if ( $rule === 'fields' ) {
+                $labels = [ 'request_id', 'edge_location', 'edge_server', 'edge_loop_count', 'provider_country', 'provider_region', 'provider_tls_ja3', 'provider_tls_ja4' ];
+                if ( is_array( $value ) && $value !== [] && array_values( $value ) === $value && array_filter( $value, 'is_string' ) === $value && array_diff( $value, $labels ) === [] && count( $value ) === count( array_unique( $value ) ) ) {
+                    $kept[ $field ] = $value;
+                }
+                continue;
+            }
+            if ( $rule === 'names' ) {
+                if ( is_array( $value ) && $value !== [] && count( $value ) <= 32 && array_values( $value ) === $value ) {
+                    $names = array_values( array_filter( $value, static fn ( $name ): bool => is_string( $name ) && preg_match( '/^[A-Za-z][A-Za-z0-9-]{0,63}$/D', $name ) === 1 ) );
+                    if ( count( $names ) === count( $value ) ) {
+                        $kept[ $field ] = $names;
+                    }
+                }
+                continue;
+            }
+            if ( ! is_string( $value ) ) {
+                continue;
+            }
+            if ( $rule === 'ip' ? filter_var( $value, FILTER_VALIDATE_IP ) !== false : preg_match( $rule, $value ) === 1 ) {
+                $kept[ $field ] = $value;
+            }
+        }
+        return $kept;
+    }
+
     /**
      * @param array<string,mixed> $event
      * @param array<string,mixed> $server
@@ -31,6 +86,7 @@ final class Witen_Event_Normalizer {
         $uri = $this->text( $event['request_uri'] ?? ( $server['REQUEST_URI'] ?? '/' ) ) ?? '/';
         $path = explode( '?', $uri, 2 )[0];
         $path = str_starts_with( $path, '/' ) ? preg_replace( '#/+#', '/', $path ) : '/';
+        $event = $this->proxy_fields( $event ) + array_diff_key( $event, self::PROXY_FIELDS );
         $event['ip'] = $ip;
         $event['source'] = $source;
         $event['category'] = $category;

@@ -129,7 +129,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.50';
+	const PLUGIN_VERSION     = '0.6.51';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     const BACKGROUND_HOOK    = 'witen_background_maintenance';
@@ -273,7 +273,7 @@ class Witen_Core {
 		// --- Login page rename hooks (work regardless of transport) ---
 		add_action( 'init',            [ $this, 'add_login_rewrite_rules' ], 10 );
 		add_action( 'init',            [ $this, 'maybe_block_login_access' ], 10 );
-		add_action( 'init',            [ $this, 'detect_xff_spoof' ], 1 ); // early, before other init hooks
+		add_action( 'init',            [ $this, 'report_header_spoof' ], 1 ); // early, before other init hooks
 		add_action( 'admin_init',      [ $this, 'check_background_health' ], 20 );
 		add_action( 'admin_init',      [ 'Witen_Privacy', 'register' ], 10 );
 		add_action( 'query_vars',      [ $this, 'add_login_query_vars' ] );
@@ -335,7 +335,7 @@ class Witen_Core {
         // emit both hooks during the same request.
         add_action( 'set_logged_in_cookie', [ $this, 'on_logged_in_cookie' ], 10, 6 );
         add_action( 'shutdown',        [ $this, 'flush_urgent_events' ], PHP_INT_MAX );
-        add_action( 'wp_login_failed',  [ $this, 'on_login_failed' ], 10, 1 );
+        add_action( 'wp_login_failed',  [ $this, 'on_login_failed' ], 10, 2 );
         add_action( 'xmlrpc_call',     [ $this, 'on_xmlrpc_call' ], 10, 1 );
         add_action( 'comment_post',    [ $this, 'on_comment_post' ], 10, 3 );
         add_action( 'user_register',   [ $this, 'on_user_register' ], 10, 1 );
@@ -671,26 +671,6 @@ class Witen_Core {
     // IP Resolution
     // ----------------------------------------------------------------
 
-    private function is_cloudflare_ip( string $ip ): bool {
-        // Request handling must not perform network I/O. Background maintenance
-        // refreshes enrolled installations; offline sites use bundled ranges.
-        $ranges = get_transient( 'witen_cf_ranges' );
-        if ( $ranges === false ) {
-            $ranges = $this->fetch_cloudflare_ranges();
-        }
-
-        if ( ! is_array( $ranges ) || empty( $ranges ) ) {
-            return false;
-        }
-
-        foreach ( $ranges as $cidr ) {
-            if ( $this->cidr_match( $ip, $cidr ) ) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     /**
      * Fetch Cloudflare IP ranges from the official endpoint.
      *
@@ -741,8 +721,18 @@ class Witen_Core {
         );
     }
 
-    private function cidr_match( string $ip, string $cidr ): bool {
-        return ( new Witen_Network_Address() )->in_cidr( $ip, $cidr );
+    /**
+     * Whether an address may be banned, receipted, or sent in an enforcement request. The current
+     * request's address follows the resolver; any other address (an admin action, a replayed
+     * event) only needs to lie outside every CDN edge range and trusted proxy.
+     */
+    private function is_enforceable_target( string $ip ): bool {
+        $result = $this->client_ip_result();
+        if ( $ip === $result->ip ) {
+            return $result->isEnforceable();
+        }
+        $policy = Witen_Client_Ip_Resolver::policy();
+        return \Witen\Security\NetworkAddress::canonical( $ip ) !== null && $policy->providerOf( $ip ) === null && ! $policy->trusts( $ip );
     }
 
     /**
@@ -753,64 +743,47 @@ class Witen_Core {
         return is_string( $ip ) && \Witen\Security\NetworkAddress::isLocalMachine( $ip );
     }
 
-    /** Reject malformed addresses before proxy trust is considered; never repair an IP. */
-    private function request_ip( string $field, bool $header = false ): string {
-        if ( ! isset( $_SERVER[ $field ] ) || ! is_string( $_SERVER[ $field ] ) ) {
-            return '';
-        }
-        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- FILTER_VALIDATE_IP below rejects rather than repairs addresses.
-        $value = wp_unslash( $_SERVER[ $field ] );
-        if ( strlen( $value ) > 4096 || preg_match( '/[\x00-\x1f\x7f]/', $value ) ) {
-            return '';
-        }
-        $candidate = $header ? trim( explode( ',', $value, 2 )[0] ) : $value;
-        return filter_var( $candidate, FILTER_VALIDATE_IP ) !== false ? $candidate : '';
-    }
-
     /**
+     * The address this request is attributed to. It may be a CDN edge when no visitor could be
+     * resolved; check client_ip_enforceable() before any ban, lockout, or enforcement request.
+     *
      * @return string
      */
     public function get_client_ip() {
-        // X-Forwarded-For is never trusted. Default to
-        // REMOTE_ADDR (the TCP peer). CF-Connecting-IP is only honored when
-        // the peer is within Cloudflare's published IP ranges. X-Real-IP
-        // is only honored when explicitly configured by an admin who knows
-        // their reverse proxy setup.
-        $trusted_headers = (array) get_option( self::OPTION_PREFIX . 'trusted_proxy_headers', [] );
+        return $this->client_ip_result()->ip ?? '0.0.0.0';
+    }
 
-        return ( new Witen_Client_Ip_Resolver() )->resolve(
-            [
-                'REMOTE_ADDR' => $this->request_ip( 'REMOTE_ADDR' ),
-                'HTTP_CF_CONNECTING_IP' => $this->request_ip( 'HTTP_CF_CONNECTING_IP', true ),
-                'HTTP_X_REAL_IP' => $this->request_ip( 'HTTP_X_REAL_IP', true ),
-                'HTTP_CF_RAY' => self::server_text( 'HTTP_CF_RAY' ),
-            ],
-            $trusted_headers,
-            fn ( string $ip ): bool => $this->is_cloudflare_ip( $ip )
-        );
+    /** Resolve the current request with the SDK trusted-proxy model. Never trusts headers from arbitrary senders. */
+    public function client_ip_result(): \Witen\Security\ClientIpResult {
+        return ( new Witen_Client_Ip_Resolver() )->resolve( Witen_Client_Ip_Resolver::request_server() );
     }
 
     /**
-     * Detect stray X-Forwarded-For headers from non-proxy clients.
-     *
-     * Called separately from get_client_ip() to avoid side effects in a
-     * getter. Should be called once per request from the init hook.
+     * Whether bans, lockouts, decision receipts, and Warden enforcement requests may target this
+     * request's address. False for CDN edges (including edge-compute egress), trusted proxies,
+     * unresolved chains, and visitor-settable headers. The request itself may still be denied.
      */
-    public function detect_xff_spoof(): void {
-        if ( empty( $_SERVER['HTTP_X_FORWARDED_FOR'] ) ) {
+    public function client_ip_enforceable(): bool {
+        return $this->client_ip_result()->isEnforceable();
+    }
+
+    /**
+     * Report provider client-IP and spoof-watch headers sent by a peer that is not a proxy.
+     *
+     * Called once per request from the init hook. The event names the headers only; their
+     * values are attacker-controlled and are never sent.
+     */
+    public function report_header_spoof(): void {
+        $result = $this->client_ip_result();
+        if ( $result->headerSpoof === [] || $result->ip === null ) {
             return;
         }
-        $remote = filter_var( self::server_text( 'REMOTE_ADDR' ), FILTER_VALIDATE_IP );
-        $is_cf = $remote && $this->is_cloudflare_ip( $remote );
-        if ( ! $is_cf ) {
-            // Stray XFF from a non-Cloudflare peer — spoofing attempt.
-            $this->buffer_event( [
-                'ip'       => $remote ?: '0.0.0.0',
-                'category' => 'xff_spoof',
-                'source'   => 'wordpress-plugin',
-                'raw_line' => 'Stray X-Forwarded-For: ' . substr( self::server_text( 'HTTP_X_FORWARDED_FOR' ), 0, 200 ),
-            ] );
-        }
+        $this->buffer_event( [
+            'ip'       => $result->ip,
+            'category' => 'header_spoof',
+            'source'   => 'wordpress-plugin',
+            'header_spoof' => $result->headerSpoof,
+        ] );
     }
 
     // ----------------------------------------------------------------
@@ -1321,10 +1294,6 @@ class Witen_Core {
             $this->do_block( $ip, 'user_agent_missing' );
         }
 
-        if ( isset( $this->tor_exit_ips[ $ip ] ) && get_option( self::OPTION_PREFIX . 'tor_exit_policy', 'allow' ) === 'block' ) {
-            $this->do_block( $ip, 'tor_exit_policy' );
-        }
-
         // Enforce bot policy only after both UA and collector-managed network
         // identity match. A spoofed bot UA cannot invoke an allow/block policy.
         $verified_bot = $this->get_verified_bot( $ip );
@@ -1337,6 +1306,14 @@ class Witen_Core {
             }
         }
 
+        // Address lists never match a CDN edge, a trusted proxy, or an unresolved request:
+        // an edge address in a ban list would deny every visitor routed through it.
+        if ( ! $this->client_ip_enforceable() ) {
+            return;
+        }
+        if ( isset( $this->tor_exit_ips[ $ip ] ) && get_option( self::OPTION_PREFIX . 'tor_exit_policy', 'allow' ) === 'block' ) {
+            $this->do_block( $ip, 'tor_exit_policy' );
+        }
         // Check local bans (wordpress-side jailer).
         if ( $this->is_locally_banned( $ip ) ) {
             $this->do_block( $ip, 'local_ban' );
@@ -1567,7 +1544,7 @@ class Witen_Core {
      * @return void
      */
     private function apply_local_ban( string $ip ) {
-        if ( $this->is_localhost( $ip ) ) {
+        if ( $this->is_localhost( $ip ) || ! $this->is_enforceable_target( $ip ) ) {
             return;
         }
 		if ( $this->is_collector_ip_protected( $ip ) ) {
@@ -1689,15 +1666,23 @@ class Witen_Core {
     /**
      * @return void
      * @param string $username
+     * @param WP_Error|null $error WordPress authentication result, when supplied.
      */
-    public function on_login_failed( $username ) {
+    public function on_login_failed( $username, $error = null ) {
+		// A verified password awaiting a factor is an incomplete sign-in,
+		// not a failure. Never exempt bad credentials or mixed error results.
+		if ( $error instanceof WP_Error && $error->get_error_codes() === [ 'witen_2fa_required' ] ) {
+			return;
+		}
         $ip = $this->get_client_ip();
         if ( $this->is_localhost( $ip ) ) {
             return;
         }
 		$user_exists = function_exists( 'username_exists' ) && username_exists( is_scalar( $username ) ? (string) $username : '' ) !== false;
+		// Failures are always counted and reported; only a resolved visitor can be banned.
 		$failure_count = $this->record_login_failure( $ip );
-		$enforcement_request = $this->using_socket && $failure_count >= $this->get_login_max_failures() ? [
+		$enforceable = $this->is_enforceable_target( $ip );
+		$enforcement_request = $enforceable && $this->using_socket && $failure_count >= $this->get_login_max_failures() ? [
 			'action'       => 'block',
 			'reason'       => 'wordpress_login_threshold',
 			'duration_sec' => $this->get_login_ban_sec(),
@@ -1722,7 +1707,7 @@ class Witen_Core {
             'username' => $username,
         ] );
 
-        if ( ! $this->using_socket && $failure_count >= $this->get_login_max_failures() ) {
+        if ( $enforceable && ! $this->using_socket && $failure_count >= $this->get_login_max_failures() ) {
             $this->apply_local_ban( $ip );
         }
     }
@@ -1905,6 +1890,7 @@ class Witen_Core {
         if ( ! isset( $event['timestamp'] ) ) {
             $event['timestamp'] = time();
         }
+        $event = $this->with_proxy_fields( $event );
         if ( ! isset( $event['event_id'] ) ) {
 			$event['event_id'] = $this->request_event_id !== '' ? $this->request_event_id : $this->generate_uuid_v7();
         }
@@ -1941,6 +1927,26 @@ class Witen_Core {
         }
 
         $this->save_state();
+    }
+
+    /**
+     * Add the request's provider, proxy class, edge, labels, edge-compute tenant, and spoofed
+     * header names to events attributed to this request. Validated by the SDK and bounded again
+     * by the event normalizer.
+     *
+     * @param array<string,mixed> $event
+     * @return array<string,mixed>
+     */
+    private function with_proxy_fields( array $event ): array {
+        $result = $this->client_ip_result();
+        if ( ( $event['ip'] ?? null ) !== $result->ip ) {
+            return $event;
+        }
+        $fields = $result->eventFields();
+        if ( ( $event['category'] ?? '' ) !== 'header_spoof' ) {
+            unset( $fields['header_spoof'] );
+        }
+        return ( new Witen_Event_Normalizer() )->proxy_fields( $fields ) + $event;
     }
 
     private function prune_event_buffer( int $now ): void {
@@ -2024,7 +2030,8 @@ class Witen_Core {
 
 	/** Queue proof of an HTTP denial without adding collector I/O to the request path. */
 	private function queue_decision_receipt( string $ip, string $reason, int $now ): void {
-		if ( $this->is_localhost( $ip ) ) {
+		// A receipt says this address was blocked; never say that about a CDN edge or proxy.
+		if ( $this->is_localhost( $ip ) || ! $this->is_enforceable_target( $ip ) ) {
 			return;
 		}
 		if ( ( $this->api_key === '' && ! $this->using_socket ) || ! filter_var( $ip, FILTER_VALIDATE_IP ) ) {

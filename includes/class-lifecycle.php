@@ -31,6 +31,8 @@ final class Witen_Lifecycle {
         if ( get_option( 'witen_audit_log_db_version', '' ) !== '1.0.0' ) {
             if ( ! Witen_Audit_Log::install() ) { return; }
         }
+        // Replace the removed peer-agnostic header trust before any request relies on it.
+        Witen_Client_Ip_Resolver::migrate_legacy_option();
         Witen_Core::get_instance()->ensure_background_schedule();
         // The first scheduled integrity scan builds the baseline. Do not scan
         // the filesystem synchronously on a visitor's first request.
@@ -43,6 +45,7 @@ final class Witen_Lifecycle {
     }
 
     public static function deactivate( bool $network_wide = false ): void {
+		self::stop_bundled_async_dispatch();
         if ( ! $network_wide || ! is_multisite() ) {
             self::deactivate_site();
             return;
@@ -59,6 +62,21 @@ final class Witen_Lifecycle {
             $offset += count( $ids );
         } while ( count( $ids ) === 100 );
     }
+
+	/** Stop this request's dispatcher before our bundled scheduler files can be deleted. */
+	public static function stop_bundled_async_dispatch(): void {
+		$class = 'ActionScheduler';
+		if ( ! class_exists( $class, false ) ) { return; }
+		$factory = [ $class, 'runner' ];
+		if ( ! is_callable( $factory ) ) { return; }
+		$runner = $factory();
+		if ( ! is_object( $runner ) ) { return; }
+		$file = ( new ReflectionClass( $runner ) )->getFileName();
+		$root = realpath( Witen_Paths::plugin_directory() . '/vendor/woocommerce/action-scheduler' );
+		if ( ! is_string( $file ) || ! is_string( $root ) || ! Witen_Paths::within( $file, $root ) ) { return; }
+		$remove_dispatch = [ $runner, 'unhook_dispatch_async_request' ];
+		if ( is_callable( $remove_dispatch ) ) { $remove_dispatch(); }
+	}
 
     private static function deactivate_site(): void {
         Witen_File_Integrity::unschedule_scans();

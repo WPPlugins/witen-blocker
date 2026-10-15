@@ -6,7 +6,7 @@
  * Users enable 2FA from their profile page. Administrators can reset 2FA
  * for any user.
  *
- * No external library dependency — uses PHP's hash_hmac() for TOTP computation.
+ * Uses PHP's hash_hmac() for TOTP and a bundled local QR encoder for setup.
  *
  * @package Witen
  */
@@ -29,11 +29,13 @@ class Witen_Two_Factor {
     const META_REVEAL_GRANTED = 'witen_2fa_reveal_granted'; // one-time reveal after re-auth
     const META_REVEAL_ERROR   = 'witen_2fa_reveal_error';    // last reveal error message
     const REVEAL_NONCE_ACTION = 'witen_2fa_reveal';
+	const META_SETUP = 'witen_2fa_setup';
+	const META_BACKUP_REVEAL = 'witen_2fa_backup_reveal';
+	const SETUP_TTL = 900;
+	private const PROFILE_ACTIONS = [ 'enable', 'confirm', 'cancel', 'disable', 'reset', 'reveal_submit', 'regenerate' ];
 
     const MAX_2FA_FAILURES   = 5;     // max failures before lockout
 
-    /** Request-local only: never reveal enrollment before password verification. */
-    private static bool $show_login_challenge = false;
     const LOCKOUT_BASE_SEC   = 60;    // base lockout (1 min), doubles each time
 
     const TOTP_TIME_STEP     = 30;
@@ -53,6 +55,9 @@ class Witen_Two_Factor {
         add_action( 'personal_options_update', [ __CLASS__, 'save_profile_fields' ] );
         add_action( 'edit_user_profile_update', [ __CLASS__, 'save_profile_fields' ] );
         add_action( 'send_headers', [ __CLASS__, 'send_no_store_on_profile' ] );
+		add_action( 'admin_init', [ __CLASS__, 'send_no_store_on_profile' ] );
+		add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_profile_assets' ] );
+		add_filter( 'wp_redirect', [ __CLASS__, 'profile_redirect' ] );
     }
 
     // ----------------------------------------------------------------
@@ -159,253 +164,6 @@ class Witen_Two_Factor {
         $label = rawurlencode( $issuer . ':' . $account_label );
 
         return 'otpauth://totp/' . $label . '?' . http_build_query( $params, '', '&', PHP_QUERY_RFC3986 );
-    }
-
-    /**
-     * Generate a QR code as an inline SVG data URI.
-     *
-     * Uses a simple pure-PHP QR encoder — no external HTTP requests.
-     * The secret never leaves the server.
-     *
-     * @param string $data The data to encode (typically an otpauth:// URI).
-     * @param int    $size Pixel size of the output image.
-     * @return string Inline SVG data URI.
-     */
-    private static function generate_qr_svg( string $data, int $size = 200 ): string {
-        try {
-            $matrix = self::qr_encode( $data );
-        } catch ( \InvalidArgumentException $exception ) {
-            // The secret remains available for manual entry. Never let a
-            // long site name or email address break the profile screen.
-            return '';
-        }
-        $module_count = count( $matrix );
-        $module_size = $size / $module_count;
-        $svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' . $size . ' ' . $size . '" shape-rendering="crispEdges">';
-        $svg .= '<rect width="' . $size . '" height="' . $size . '" fill="#fff"/>';
-        for ( $row = 0; $row < $module_count; $row++ ) {
-            for ( $col = 0; $col < $module_count; $col++ ) {
-                if ( $matrix[ $row ][ $col ] ) {
-                    $x = $col * $module_size;
-                    $y = $row * $module_size;
-                    $svg .= '<rect x="' . $x . '" y="' . $y . '" width="' . $module_size . '" height="' . $module_size . '" fill="#000"/>';
-                }
-            }
-        }
-        $svg .= '</svg>';
-        return 'data:image/svg+xml;base64,' . base64_encode( $svg );
-    }
-
-    /**
-     * Minimal QR code encoder (byte mode, version 2, error correction M).
-     *
-     * Based on the QR code specification (ISO/IEC 18004). Encodes arbitrary
-     * byte data into a 25x25 module matrix using error correction level M.
-     *
-     * @param string $data
-     * @return array<int, array<int, bool>>
-     */
-    private static function qr_encode( string $data ): array {
-        // Version 2-M byte mode has 28 data codewords. The implementation
-        // below reserves four mode bits and an eight-bit length field,
-        // leaving at most 34 payload bytes before the terminator.
-        if ( strlen( $data ) > 34 ) {
-            throw new \InvalidArgumentException( 'QR payload exceeds version 2-M capacity' );
-        }
-        $bits = '';
-
-        // Mode indicator: 0100 (byte mode)
-        $bits .= '0100';
-
-        // Character count indicator (8 bits for version 2)
-        $len = strlen( $data );
-        $bits .= str_pad( decbin( $len ), 8, '0', STR_PAD_LEFT );
-
-        // Encode each byte as 8 bits
-        for ( $i = 0; $i < $len; $i++ ) {
-            $bits .= str_pad( decbin( ord( $data[ $i ] ) ), 8, '0', STR_PAD_LEFT );
-        }
-
-        // Terminator (at most 4 zero bits)
-        $total_capacity = 288; // version 2, M
-        $terminator = min( 4, $total_capacity - strlen( $bits ) );
-        $bits .= str_repeat( '0', $terminator );
-
-        // Pad to multiple of 8 with zero bits
-        while ( strlen( $bits ) % 8 !== 0 ) {
-            $bits .= '0';
-        }
-
-        // Pad bytes: 11101100 and 00010001 alternating
-        $pad_bytes = [ '11101100', '00010001' ];
-        $pi = 0;
-        while ( strlen( $bits ) < $total_capacity ) {
-            $bits .= $pad_bytes[ $pi % 2 ];
-            $pi++;
-        }
-
-        // Convert bit string to byte array
-        $bytes = [];
-        for ( $i = 0; $i < strlen( $bits ); $i += 8 ) {
-            $bytes[] = (int) bindec( substr( $bits, $i, 8 ) );
-        }
-
-        // Add error correction codewords (Reed-Solomon)
-        $ec_codewords = self::qr_rs_encode( $bytes, 16 );
-        $full_data = array_merge( $bytes, $ec_codewords );
-
-        // Build 25x25 module matrix (version 2)
-        $size = 25;
-        $matrix = array_fill( 0, $size, array_fill( 0, $size, false ) );
-
-        // Finder patterns (7x7 at three corners)
-        self::qr_place_finder( $matrix, 0, 0 );
-        self::qr_place_finder( $matrix, $size - 7, 0 );
-        self::qr_place_finder( $matrix, 0, $size - 7 );
-
-        // Timing patterns
-        for ( $i = 8; $i < $size - 8; $i++ ) {
-            $matrix[6][$i] = ( $i % 2 === 0 );
-            $matrix[$i][6] = ( $i % 2 === 0 );
-        }
-
-        // Format information (mask pattern 0, ECL M = 00)
-        $format_bits = '101010000010010';
-        $positions = [
-            [0,8],[1,8],[2,8],[3,8],[4,8],[5,8],[7,8],[8,8],
-            [8,7],[8,5],[8,4],[8,3],[8,2],[8,1],[8,0],
-        ];
-        for ( $i = 0; $i < 15; $i++ ) {
-            $r = $positions[$i][1];
-            $c = $positions[$i][0];
-            $matrix[$r][$c] = ( $format_bits[$i] === '1' );
-        }
-        // Dark module
-        $matrix[ $size - 8 ][8] = true;
-
-        // Place data modules (zigzag pattern, mask 0)
-        $data_bits = '';
-        foreach ( $full_data as $byte ) {
-            $data_bits .= str_pad( decbin( $byte ), 8, '0', STR_PAD_LEFT );
-        }
-
-        $dir = -1;
-        $row = $size - 1;
-        $col = $size - 1;
-        $bit_idx = 0;
-
-        while ( $col > 0 ) {
-            if ( $col === 6 ) {
-                $col--;
-            }
-            while ( $row >= 0 && $row < $size ) {
-                for ( $c = $col; $c > $col - 2; $c-- ) {
-                    if ( ! isset( $matrix[$row][$c] ) || $matrix[$row][$c] !== false ) {
-                        continue;
-                    }
-                    // Check if position is reserved (function patterns)
-                    if ( self::qr_is_reserved( $size, $row, $c ) ) {
-                        continue;
-                    }
-                    if ( $bit_idx < strlen( $data_bits ) ) {
-                        $bit = ( $data_bits[$bit_idx] === '1' );
-                        // Apply mask 0: (row + col) % 2 === 0
-                        if ( ( $row + $c ) % 2 === 0 ) {
-                            $bit = ! $bit;
-                        }
-                        $matrix[$row][$c] = $bit;
-                        $bit_idx++;
-                    }
-                }
-                $row += $dir;
-            }
-            $dir = -$dir;
-            $row += $dir;
-            $col -= 2;
-        }
-
-        return $matrix;
-    }
-
-    private static function qr_is_reserved( int $size, int $row, int $col ): bool {
-        // Finder patterns
-        if ( $row < 8 && $col < 8 ) { return true; }
-        if ( $row < 8 && $col >= $size - 8 ) { return true; }
-        if ( $row >= $size - 8 && $col < 8 ) { return true; }
-        // Timing patterns
-        if ( $row === 6 || $col === 6 ) { return true; }
-        // Format info area
-        if ( ( $row < 9 && $col < 9 && ( $row < 6 || $col < 6 ) ) || ( $row === 7 && $col === 7 ) ) { return true; }
-        return false;
-    }
-
-    /**
-     * @param array<int,array<int,bool>> $matrix
-     */
-    private static function qr_place_finder( array &$matrix, int $start_row, int $start_col ): void {
-        $f = [1,1,1,1,1,1,1,0];
-        for ( $r = 0; $r < 7; $r++ ) {
-            for ( $c = 0; $c < 7; $c++ ) {
-                $v = ( $r === 0 || $r === 6 || $c === 0 || $c === 6 || ( $r >= 2 && $r <= 4 && $c >= 2 && $c <= 4 ) );
-                $matrix[$start_row + $r][$start_col + $c] = $v;
-            }
-        }
-    }
-
-    /**
-     * @param list<int> $data
-     * @return list<int>
-     */
-    private static function qr_rs_encode( array $data, int $ec_count ): array {
-        // Reed-Solomon encoder over GF(256) for QR code error correction.
-        // Generator polynomial for (n,k)=(44,28) with 16 EC codewords at M level.
-        $gen = [1];
-        for ( $i = 0; $i < $ec_count; $i++ ) {
-            $gen = self::qr_gf_poly_mul( $gen, [1, self::qr_gf_pow2( $i )] );
-        }
-
-        $msg = $data;
-        for ( $i = 0; $i < $ec_count; $i++ ) {
-            $msg[] = 0;
-        }
-
-        for ( $i = 0; $i < count( $data ); $i++ ) {
-            $coef = $msg[$i];
-            if ( $coef !== 0 ) {
-                for ( $j = 0; $j < count( $gen ); $j++ ) {
-                    $msg[$i + $j] ^= self::qr_gf_mul( $gen[$j], $coef );
-                }
-            }
-        }
-
-        return array_slice( $msg, count( $data ), $ec_count );
-    }
-
-    private static function qr_gf_mul( int $a, int $b ): int {
-        if ( $a < 0 || $a > 255 || $b < 0 || $b > 255 ) {
-            throw new \InvalidArgumentException( 'QR field operands must be bytes.' );
-        }
-        if ( $a === 0 || $b === 0 ) { return 0; }
-        return self::QR_GF_EXP[(self::QR_GF_LOG[$a] + self::QR_GF_LOG[$b]) % 255];
-    }
-
-    /**
-     * @param list<int> $p1
-     * @param list<int> $p2
-     * @return list<int>
-     */
-    private static function qr_gf_poly_mul( array $p1, array $p2 ): array {
-        $result = array_fill( 0, count( $p1 ) + count( $p2 ) - 1, 0 );
-        for ( $i = 0; $i < count( $p1 ); $i++ ) {
-            for ( $j = 0; $j < count( $p2 ); $j++ ) {
-                $result[$i + $j] ^= self::qr_gf_mul( $p1[$i], $p2[$j] );
-            }
-        }
-        return array_values( $result );
-    }
-
-    private static function qr_gf_pow2( int $n ): int {
-        return self::QR_GF_EXP[$n % 255];
     }
 
     // ----------------------------------------------------------------
@@ -588,6 +346,9 @@ class Witen_Two_Factor {
         delete_user_meta( $user_id, self::META_REVEAL_PENDING );
         delete_user_meta( $user_id, self::META_REVEAL_GRANTED );
         delete_user_meta( $user_id, self::META_REVEAL_ERROR );
+		delete_user_meta( $user_id, self::META_SETUP );
+		delete_user_meta( $user_id, self::META_BACKUP_REVEAL );
+		self::clear_totp_counter( $user_id );
     }
 
     // ----------------------------------------------------------------
@@ -602,7 +363,7 @@ class Witen_Two_Factor {
      * @param int $user_id
      */
     public static function mark_reveal_pending( int $user_id ): void {
-        update_user_meta( $user_id, self::META_REVEAL_PENDING, 1 );
+        update_user_meta( $user_id, self::META_REVEAL_PENDING, self::session_grant() );
     }
 
     /**
@@ -614,14 +375,10 @@ class Witen_Two_Factor {
      * @return bool
      */
     public static function should_reveal_secret( int $user_id ): bool {
-        if ( (int) get_user_meta( $user_id, self::META_REVEAL_PENDING, true ) === 1 ) {
-            delete_user_meta( $user_id, self::META_REVEAL_PENDING );
-            return true;
-        }
-        if ( (int) get_user_meta( $user_id, self::META_REVEAL_GRANTED, true ) === 1 ) {
-            delete_user_meta( $user_id, self::META_REVEAL_GRANTED );
-            return true;
-        }
+        foreach ( [ self::META_REVEAL_PENDING, self::META_REVEAL_GRANTED ] as $key ) {
+			$grant = get_user_meta( $user_id, $key, true );
+			if ( self::valid_session_grant( $grant ) && delete_user_meta( $user_id, $key, $grant ) ) { return true; }
+		}
         return false;
     }
 
@@ -641,7 +398,7 @@ class Witen_Two_Factor {
         if ( $password === '' || ! wp_check_password( $password, $user->user_pass ) ) {
             return __( 'Incorrect password. Unable to reveal the secret.', 'witen-blocker' );
         }
-        update_user_meta( $user_id, self::META_REVEAL_GRANTED, 1 );
+        update_user_meta( $user_id, self::META_REVEAL_GRANTED, self::session_grant() );
         return true;
     }
 
@@ -670,20 +427,16 @@ class Witen_Two_Factor {
      * Generate backup recovery codes and store them as hashed values.
      *
      * @param int $user_id
-     * @return string[] Plaintext codes (returned once).
+     * @return list<string> Plaintext codes (returned once).
      */
     public static function generate_backup_codes( int $user_id ): array {
-        $codes = [];
-        for ( $i = 0; $i < self::BACKUP_CODE_COUNT; $i++ ) {
-            $code = strtoupper( substr( bin2hex( random_bytes( 5 ) ), 0, 10 ) );
-            $codes[] = $code;
-        }
+        $codes = self::new_backup_codes();
 
         $hashed = array_map( function ( $code ) {
             return wp_hash_password( $code );
         }, $codes );
 
-        update_user_meta( $user_id, self::META_BACKUP_CODES, $hashed );
+        if ( ! update_user_meta( $user_id, self::META_BACKUP_CODES, $hashed ) ) { return []; }
 
         return $codes;
     }
@@ -762,11 +515,10 @@ class Witen_Two_Factor {
      * Add a TOTP input field to the WordPress login form.
      */
     public static function add_totp_field(): void {
-        if ( ! self::$show_login_challenge ) { return; }
         ?>
         <p>
             <label for="witen_totp_code">
-                <?php esc_html_e( 'Two-Factor Authentication Code', 'witen-blocker' ); ?>
+                <?php esc_html_e( 'Two-Factor Authentication Code (if enabled)', 'witen-blocker' ); ?>
                 <br>
                 <input type="text" name="witen_totp_code" id="witen_totp_code"
                        class="input" value="" size="20" autocomplete="one-time-code"
@@ -774,7 +526,7 @@ class Witen_Two_Factor {
             </label>
         </p>
         <p class="description" style="margin-bottom: 16px;">
-            <?php esc_html_e( 'Enter your password again and a six-digit authenticator code or a ten-character recovery code to finish signing in.', 'witen-blocker' ); ?>
+            <?php esc_html_e( 'If you enabled two-factor authentication, enter a six-digit authenticator code or a ten-character recovery code with your password. Otherwise leave this blank.', 'witen-blocker' ); ?>
         </p>
         <?php
     }
@@ -791,7 +543,6 @@ class Witen_Two_Factor {
      * @return WP_User|WP_Error|null
      */
     public static function check_totp_on_login( $user, string $username, string $password ) {
-        self::$show_login_challenge = false;
         if ( ! $user instanceof WP_User ) {
             return $user;
         }
@@ -799,8 +550,6 @@ class Witen_Two_Factor {
         if ( ! self::is_enabled( $user->ID ) ) {
             return $user;
         }
-
-        self::$show_login_challenge = true;
 
         // Check exponential backoff lockout.
         $lockout = (int) get_user_meta( $user->ID, self::META_FAIL_LOCKOUT, true );
@@ -938,200 +687,261 @@ class Witen_Two_Factor {
     // User profile fields
     // ----------------------------------------------------------------
 
-    /**
-     * Render 2FA setup fields on the user profile page.
-     *
-     * @param WP_User $profile_user
-     */
-    public static function render_profile_fields( $profile_user ): void {
-        if ( ! $profile_user instanceof WP_User ) {
-            return;
-        }
+	/** @return array{session:string, expires:int} */
+	private static function session_grant(): array {
+		return [ 'session' => hash( 'sha256', wp_get_session_token() ), 'expires' => time() + self::SETUP_TTL ];
+	}
 
-        $enabled = self::is_enabled( $profile_user->ID );
-        $secret  = self::get_user_secret( $profile_user->ID );
+	/** @param mixed $grant */
+	private static function valid_session_grant( $grant ): bool {
+		return is_array( $grant ) && is_string( $grant['session'] ?? null )
+			&& is_int( $grant['expires'] ?? null ) && $grant['expires'] > time()
+			&& hash_equals( $grant['session'], hash( 'sha256', wp_get_session_token() ) );
+	}
 
-        ?>
-        <h2 id="witen-2fa"><?php esc_html_e( 'Witen — Two-Factor Authentication', 'witen-blocker' ); ?></h2>
-        <table class="form-table">
-            <tr>
-                <th scope="row"><?php esc_html_e( 'Two-Factor Status', 'witen-blocker' ); ?></th>
-                <td>
-                    <?php if ( $enabled && $secret !== '' ) : ?>
-                        <p class="witen-badge witen-badge-safe" style="display:inline-block;">
-                            <?php esc_html_e( 'Enabled', 'witen-blocker' ); ?>
-                        </p>
-                        <p class="description">
-                            <?php esc_html_e( '2FA is active. Use your authenticator app to generate login codes.', 'witen-blocker' ); ?>
-                        </p>
+	/** @return array{secret:string, codes:list<string>}|array{} */
+	private static function pending_setup( int $user_id ): array {
+		$setup = get_user_meta( $user_id, self::META_SETUP, true );
+		if ( ! self::valid_session_grant( $setup ) || ! is_array( $setup )
+			|| ! is_string( $setup['secret'] ?? null ) || ! is_string( $setup['codes'] ?? null ) ) { return []; }
+		$secret = self::decrypt_secret( $setup['secret'] );
+		$codes = json_decode( self::decrypt_secret( $setup['codes'] ), true );
+		if ( ! preg_match( '/^[A-Z2-7]{32}$/D', $secret ) || ! is_array( $codes ) || count( $codes ) !== self::BACKUP_CODE_COUNT ) { return []; }
+		foreach ( $codes as $code ) {
+			if ( ! is_string( $code ) || ! preg_match( '/^[A-F0-9]{10}$/D', $code ) ) { return []; }
+		}
+		return [ 'secret' => $secret, 'codes' => array_values( $codes ) ];
+	}
 
-                        <?php if ( self::should_reveal_secret( $profile_user->ID ) ) : ?>
-                            <p>
-                                <strong><?php esc_html_e( 'Secret:', 'witen-blocker' ); ?></strong>
-                                <code style="word-break: break-all;"><?php echo esc_html( $secret ); ?></code>
-                            </p>
-                            <p>
-                                <?php
-                                $uri    = self::get_otpauth_uri( $profile_user->user_email, $secret, get_bloginfo( 'name' ) );
-                                $qr_src = self::generate_qr_svg( $uri );
-                                ?>
-                                <?php if ( $qr_src !== '' ) : ?>
-                                <img src="<?php echo esc_attr( $qr_src ); ?>"
-                                     alt="QR Code" width="200" height="200"
-                                     style="border:1px solid #ccc; padding:4px; background:#fff;">
-                                <?php endif; ?>
-                            </p>
-                            <p class="description">
-                                <?php if ( $qr_src !== '' ) {
-                                    esc_html_e( 'Scan the QR code with your authenticator app, or enter the secret key manually.', 'witen-blocker' );
-                                } else {
-                                    esc_html_e( 'Add this account to your authenticator app by entering the secret key manually. Choose a time-based code with six digits and a 30-second interval.', 'witen-blocker' );
-                                } ?>
-                            </p>
-                        <?php else : ?>
-                            <?php
-                            $reveal_error = get_user_meta( $profile_user->ID, self::META_REVEAL_ERROR, true );
-                            if ( $reveal_error ) {
-                                delete_user_meta( $profile_user->ID, self::META_REVEAL_ERROR );
-                                echo '<p class="witen-badge witen-badge-danger" style="display:inline-block;">' . esc_html( $reveal_error ) . '</p>';
-                            }
-                            ?>
-                            <p class="description">
-                                <?php esc_html_e( 'For security, the secret and QR code are only shown at setup. Enter your password to reveal them again.', 'witen-blocker' ); ?>
-                            </p>
-                            <p>
-                                <label>
-                                    <?php esc_html_e( 'Password', 'witen-blocker' ); ?><br>
-                                    <input type="password" name="witen_2fa_reveal_pw" autocomplete="current-password" size="20">
-                                </label>
-                            </p>
-                            <p>
-                                <?php wp_nonce_field( self::REVEAL_NONCE_ACTION, 'witen_2fa_reveal_nonce' ); ?>
-                                <button type="submit" name="witen_2fa_reveal_submit" value="1" class="button">
-                                    <?php esc_html_e( 'Reveal secret', 'witen-blocker' ); ?>
-                                </button>
-                            </p>
-                        <?php endif; ?>
+	/** @return list<string> */
+	private static function new_backup_codes(): array {
+		$codes = [];
+		for ( $i = 0; $i < self::BACKUP_CODE_COUNT; $i++ ) { $codes[] = strtoupper( bin2hex( random_bytes( 5 ) ) ); }
+		return $codes;
+	}
 
-                        <p>
-                            <?php
-                            $remaining = self::remaining_backup_codes( $profile_user->ID );
-                            ?>
-                            <?php esc_html_e( 'Backup codes remaining:', 'witen-blocker' ); ?>
-                            <strong><?php echo (int) $remaining; ?></strong>
-                            <?php if ( $remaining === 0 ) : ?>
-                                <br><span style="color:#d63638;"><?php esc_html_e( 'No backup codes left. Generate new ones if you disable and re-enable 2FA.', 'witen-blocker' ); ?></span>
-                            <?php endif; ?>
-                        </p>
-                        <p>
-                            <label>
-                                <input type="checkbox" name="witen_2fa_disable" value="1">
-                                <?php esc_html_e( 'Disable two-factor authentication', 'witen-blocker' ); ?>
-                            </label>
-                        </p>
-                    <?php else : ?>
-                        <p style="color:#646970;">
-                            <?php esc_html_e( 'Two-factor authentication is not set up. Click the button below to enable it.', 'witen-blocker' ); ?>
-                        </p>
-                        <p>
-                            <label>
-                                <input type="checkbox" name="witen_2fa_enable" value="1">
-                                <?php esc_html_e( 'Enable two-factor authentication', 'witen-blocker' ); ?>
-                            </label>
-                        </p>
-                        <p class="description">
-                            <?php esc_html_e( 'After saving, add the displayed secret key to your authenticator app and keep your recovery codes in a safe place.', 'witen-blocker' ); ?>
-                        </p>
-                    <?php endif; ?>
+	/** @param list<string> $codes */
+	private static function grant_backup_reveal( int $user_id, array $codes ): void {
+		update_user_meta( $user_id, self::META_BACKUP_REVEAL,
+			self::session_grant() + [ 'codes' => self::encrypt_secret( (string) wp_json_encode( $codes ) ) ] );
+	}
 
-                    <?php if ( current_user_can( 'manage_options' ) && get_current_user_id() !== $profile_user->ID ) : ?>
-                        <hr style="margin:16px 0;">
-                        <p>
-                            <label>
-                                <input type="checkbox" name="witen_2fa_reset" value="1">
-                                <?php esc_html_e( 'Reset 2FA for this user (removes secret and backup codes)', 'witen-blocker' ); ?>
-                            </label>
-                        </p>
-                    <?php endif; ?>
-                </td>
-            </tr>
-        </table>
-        <?php
-    }
+	/** @return list<string> */
+	private static function take_backup_reveal( int $user_id ): array {
+		$grant = get_user_meta( $user_id, self::META_BACKUP_REVEAL, true );
+		if ( ! self::valid_session_grant( $grant ) || ! is_array( $grant ) || ! is_string( $grant['codes'] ?? null ) ) { return []; }
+		if ( ! delete_user_meta( $user_id, self::META_BACKUP_REVEAL, $grant ) ) { return []; }
+		$codes = json_decode( self::decrypt_secret( $grant['codes'] ), true );
+		if ( ! is_array( $codes ) ) { return []; }
+		return array_values( array_filter( $codes, static fn ( $code ): bool => is_string( $code ) && preg_match( '/^[A-F0-9]{10}$/D', $code ) === 1 ) );
+	}
 
-    /**
-     * Save 2FA profile fields.
-     *
-     * @param int $user_id
-     */
-    public static function save_profile_fields( int $user_id ): void {
-        if ( ! current_user_can( 'edit_user', $user_id ) ) {
-            return;
-        }
+	private static function clear_totp_counter( int $user_id ): void {
+		$switched = is_multisite();
+		if ( $switched ) { switch_to_blog( get_main_site_id( get_main_network_id() ) ); }
+		try { delete_option( 'witen_2fa_counter_' . $user_id ); }
+		finally { if ( $switched ) { restore_current_blog(); } }
+	}
 
-        // Admin reset for another user.
-        if ( isset( $_POST['witen_2fa_reset'] ) && $_POST['witen_2fa_reset'] === '1' ) {
-            if ( current_user_can( 'manage_options' ) ) {
-                self::disable( $user_id );
-                if ( class_exists( 'Witen_Audit_Log' ) ) {
-                    Witen_Audit_Log::log(
-                        '2fa_reset_by_admin',
-                        sprintf( '2FA reset for user ID %d by admin', $user_id ),
-                        [ 'severity' => 'warning', 'user_id' => $user_id ]
-                    );
-                }
-            }
-            return;
-        }
+	private static function profile_nonce_action( int $user_id ): string {
+		return 'witen_2fa_profile_' . get_current_user_id() . '_' . $user_id;
+	}
 
-        // Disable 2FA.
-        if ( isset( $_POST['witen_2fa_disable'] ) && $_POST['witen_2fa_disable'] === '1' ) {
-            self::disable( $user_id );
-            if ( class_exists( 'Witen_Audit_Log' ) ) {
-                Witen_Audit_Log::log(
-                    '2fa_disabled',
-                    sprintf( '2FA disabled for user ID %d', $user_id ),
-                    [ 'severity' => 'warning', 'user_id' => $user_id ]
-                );
-            }
-            return;
-        }
+	private static function posted( string $key ): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- profile action nonce is verified before use.
+		return isset( $_POST[ $key ] ) && is_string( $_POST[ $key ] ) ? sanitize_text_field( wp_unslash( $_POST[ $key ] ) ) : '';
+	}
 
-        // Reveal secret (requires re-auth). Process before the
-        // enable/disable branches so a reveal click re-displays the secret
-        // for this render without changing 2FA state.
-        if ( isset( $_POST['witen_2fa_reveal_submit'] ) && $_POST['witen_2fa_reveal_submit'] === '1' ) {
-            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- verified below
-            $nonce = isset( $_POST['witen_2fa_reveal_nonce'] ) ? sanitize_text_field( wp_unslash( $_POST['witen_2fa_reveal_nonce'] ) ) : '';
-            if ( ! wp_verify_nonce( $nonce, self::REVEAL_NONCE_ACTION ) ) {
-                update_user_meta( $user_id, self::META_REVEAL_ERROR, __( 'Invalid request.', 'witen-blocker' ) );
-                return;
-            }
-            // phpcs:ignore WordPress.Security.NonceVerification.Missing -- field is form-scoped
-            $pw     = isset( $_POST['witen_2fa_reveal_pw'] ) ? sanitize_text_field( wp_unslash( $_POST['witen_2fa_reveal_pw'] ) ) : '';
-            $result = self::process_reveal_request( $user_id, $pw );
-            if ( $result !== true ) {
-                update_user_meta( $user_id, self::META_REVEAL_ERROR, $result );
-            }
-            return;
-        }
+	/** Verify the acting user's password and their second factor, when enabled. */
+	private static function reauthenticate(): bool {
+		$user = get_userdata( get_current_user_id() );
+		if ( ! $user instanceof WP_User ) { return false; }
+		if ( (int) get_user_meta( $user->ID, self::META_FAIL_LOCKOUT, true ) > time() ) { return false; }
+		// Passwords must retain their exact characters. Validate the string and hash below;
+		// never persist, log, or render the submitted password. The profile nonce is checked by the caller.
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing,WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Hash-verified below; preserve password bytes.
+		$password = isset( $_POST['witen_2fa_password'] ) && is_string( $_POST['witen_2fa_password'] ) ? wp_unslash( $_POST['witen_2fa_password'] ) : '';
+		if ( $password === '' || ! wp_check_password( $password, $user->user_pass, $user->ID ) ) {
+			$failures = (int) get_user_meta( $user->ID, self::META_FAIL_COUNT, true ) + 1;
+			update_user_meta( $user->ID, self::META_FAIL_COUNT, $failures );
+			if ( $failures >= self::MAX_2FA_FAILURES ) {
+				update_user_meta( $user->ID, self::META_FAIL_LOCKOUT, time() + self::LOCKOUT_BASE_SEC * ( 2 ** min( 10, $failures - self::MAX_2FA_FAILURES ) ) );
+			}
+			return false;
+		}
+		if ( self::is_enabled( $user->ID ) ) {
+			$result = self::check_totp_on_login( $user, $user->user_login, $password );
+			return $result instanceof WP_User;
+		}
+		delete_user_meta( $user->ID, self::META_FAIL_COUNT );
+		return true;
+	}
 
-        // Enable 2FA.
-        if ( isset( $_POST['witen_2fa_enable'] ) && $_POST['witen_2fa_enable'] === '1' ) {
-            $secret = self::generate_secret();
-            self::set_user_secret( $user_id, $secret );
-            self::generate_backup_codes( $user_id );
-            self::mark_reveal_pending( $user_id );
-            if ( class_exists( 'Witen_Audit_Log' ) ) {
-                Witen_Audit_Log::log(
-                    '2fa_enabled',
-                    sprintf( '2FA enabled for user ID %d', $user_id ),
-                    [ 'severity' => 'info', 'user_id' => $user_id ]
-                );
-            }
-            return;
-        }
-    }
+	/** @param string $hook */
+	public static function enqueue_profile_assets( $hook ): void {
+		if ( ! in_array( $hook, [ 'profile.php', 'user-edit.php' ], true ) ) { return; }
+		wp_enqueue_script( 'witen-qrcode', plugins_url( 'assets/qrcodegen.js', dirname( __DIR__ ) . '/witen-blocker.php' ), [], Witen_Core::PLUGIN_VERSION, true );
+		wp_enqueue_script( 'witen-two-factor', plugins_url( 'assets/two-factor.js', dirname( __DIR__ ) . '/witen-blocker.php' ), [ 'witen-qrcode' ], Witen_Core::PLUGIN_VERSION, true );
+	}
+
+	public static function profile_redirect( string $location ): string {
+		$actions = array_filter( self::PROFILE_ACTIONS, static fn ( string $action ): bool => self::posted( 'witen_2fa_' . $action ) === '1' );
+		if ( $actions !== [] && self::posted( 'witen_2fa_nonce' ) !== '' && wp_verify_nonce( self::posted( 'witen_2fa_nonce' ), self::profile_nonce_action( get_current_user_id() ) ) ) {
+			$path = wp_parse_url( $location, PHP_URL_PATH );
+			if ( is_string( $path ) && str_ends_with( $path, '/profile.php' ) ) { return explode( '#', $location )[0] . '#witen-2fa'; }
+		}
+		return $location;
+	}
+
+	/** @param list<string> $codes */
+	private static function render_backup_codes( array $codes ): void {
+		if ( $codes === [] ) { return; }
+		echo '<h3>' . esc_html__( 'Save your recovery codes', 'witen-blocker' ) . '</h3>';
+		echo '<p>' . esc_html__( 'Keep these codes somewhere safe. Each code can be used once in place of an authenticator code. They will not be shown again after setup.', 'witen-blocker' ) . '</p><ul class="witen-recovery-codes">';
+		foreach ( $codes as $code ) { echo '<li><code>' . esc_html( $code ) . '</code></li>'; }
+		echo '</ul>';
+	}
+
+	private static function render_secret( WP_User $user, string $secret ): void {
+		$uri = self::get_otpauth_uri( $user->user_email, $secret, get_bloginfo( 'name' ) );
+		echo '<div class="witen-2fa-qr" data-witen-otpauth="' . esc_attr( $uri ) . '"></div>';
+		echo '<p><strong>' . esc_html__( 'Secret:', 'witen-blocker' ) . '</strong> <code style="word-break:break-all;">' . esc_html( $secret ) . '</code></p>';
+		echo '<p>' . esc_html__( 'Scan the QR code, or enter this secret key in your authenticator app. Choose a time-based code with six digits and a 30-second interval.', 'witen-blocker' ) . '</p>';
+	}
+
+	private static function render_reauthentication( bool $needs_factor ): void {
+		echo '<p><label>' . esc_html__( 'Current password', 'witen-blocker' ) . '<br><input type="password" name="witen_2fa_password" autocomplete="current-password"></label></p>';
+		if ( $needs_factor ) {
+			echo '<p><label>' . esc_html__( 'Authenticator or recovery code', 'witen-blocker' ) . '<br><input type="text" name="witen_totp_code" autocomplete="one-time-code" maxlength="10"></label></p>';
+		}
+	}
+
+	/** @param WP_User $profile_user */
+	public static function render_profile_fields( $profile_user ): void {
+		if ( ! $profile_user instanceof WP_User || ! current_user_can( 'edit_user', $profile_user->ID ) ) { return; }
+		$actor = get_current_user_id();
+		$own_profile = $actor === $profile_user->ID;
+		$enabled = self::is_enabled( $profile_user->ID );
+		echo '<h2 id="witen-2fa">' . esc_html__( 'Witen — Two-Factor Authentication', 'witen-blocker' ) . '</h2><table class="form-table"><tr><th scope="row">' . esc_html__( 'Two-Factor Status', 'witen-blocker' ) . '</th><td>';
+		wp_nonce_field( self::profile_nonce_action( $profile_user->ID ), 'witen_2fa_nonce' );
+		$error = get_user_meta( $actor, self::META_REVEAL_ERROR, true );
+		if ( is_string( $error ) && $error !== '' ) {
+			delete_user_meta( $actor, self::META_REVEAL_ERROR );
+			echo '<p role="alert">' . esc_html( $error ) . '</p>';
+		}
+		if ( ! $own_profile ) {
+			echo '<p>' . esc_html( $enabled ? __( 'Enabled', 'witen-blocker' ) : __( 'Not set up', 'witen-blocker' ) ) . '</p>';
+			if ( current_user_can( 'manage_options' ) && $enabled ) {
+				echo '<p>' . esc_html__( 'To reset this user’s two-factor authentication, verify your own identity.', 'witen-blocker' ) . '</p>';
+				self::render_reauthentication( self::is_enabled( $actor ) );
+				echo '<button type="submit" name="witen_2fa_reset" value="1" class="button">' . esc_html__( 'Reset 2FA for this user', 'witen-blocker' ) . '</button>';
+			}
+		} elseif ( $enabled ) {
+			echo '<p><strong>' . esc_html__( 'Enabled', 'witen-blocker' ) . '</strong></p>';
+			self::render_backup_codes( self::take_backup_reveal( $actor ) );
+			if ( self::should_reveal_secret( $actor ) ) { self::render_secret( $profile_user, self::get_user_secret( $actor ) ); }
+			echo '<p>' . esc_html__( 'Backup codes remaining:', 'witen-blocker' ) . ' <strong>' . (int) self::remaining_backup_codes( $actor ) . '</strong></p>';
+			if ( self::remaining_backup_codes( $actor ) === 0 ) { echo '<p>' . esc_html__( 'No backup codes left. Generate a new set below.', 'witen-blocker' ) . '</p>'; }
+			echo '<p>' . esc_html__( 'Enter your current password and an authenticator or recovery code to change two-factor authentication.', 'witen-blocker' ) . '</p>';
+			self::render_reauthentication( true );
+			echo '<button type="submit" name="witen_2fa_reveal_submit" value="1" class="button">' . esc_html__( 'Reveal secret', 'witen-blocker' ) . '</button> ';
+			echo '<button type="submit" name="witen_2fa_regenerate" value="1" class="button">' . esc_html__( 'Generate new recovery codes', 'witen-blocker' ) . '</button> ';
+			echo '<button type="submit" name="witen_2fa_disable" value="1" class="button">' . esc_html__( 'Disable two-factor authentication', 'witen-blocker' ) . '</button>';
+		} else {
+			$setup = self::pending_setup( $actor );
+			if ( $setup !== [] ) {
+				echo '<p><strong>' . esc_html__( 'Setup in progress — 2FA is not active yet', 'witen-blocker' ) . '</strong></p>';
+				self::render_secret( $profile_user, $setup['secret'] );
+				self::render_backup_codes( $setup['codes'] );
+				echo '<p><label><input type="checkbox" name="witen_2fa_codes_saved" value="1"> ' . esc_html__( 'I have saved my recovery codes', 'witen-blocker' ) . '</label></p>';
+				echo '<p><label>' . esc_html__( 'Enter a six-digit code from your authenticator app', 'witen-blocker' ) . '<br><input type="text" name="witen_totp_code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label></p>';
+				echo '<button type="submit" name="witen_2fa_confirm" value="1" class="button button-primary">' . esc_html__( 'Confirm and enable 2FA', 'witen-blocker' ) . '</button> ';
+				echo '<button type="submit" name="witen_2fa_cancel" value="1" class="button">' . esc_html__( 'Cancel setup', 'witen-blocker' ) . '</button>';
+			} else {
+				echo '<p>' . esc_html__( 'Two-factor authentication is not set up. Verify your password to start setup.', 'witen-blocker' ) . '</p>';
+				self::render_reauthentication( false );
+				echo '<button type="submit" name="witen_2fa_enable" value="1" class="button button-primary">' . esc_html__( 'Start 2FA setup', 'witen-blocker' ) . '</button>';
+			}
+		}
+		echo '</td></tr></table>';
+	}
+
+	/** Save only one explicit, nonce-scoped two-factor action per request. */
+	public static function save_profile_fields( int $user_id ): void {
+		if ( ! current_user_can( 'edit_user', $user_id ) ) { return; }
+		$actor = get_current_user_id();
+		$actions = array_values( array_filter( self::PROFILE_ACTIONS,
+			static fn ( string $action ): bool => self::posted( 'witen_2fa_' . $action ) === '1' ) );
+		if ( $actions === [] ) { return; }
+		$error = __( 'Invalid two-factor request.', 'witen-blocker' );
+		if ( count( $actions ) !== 1 || self::posted( 'witen_2fa_nonce' ) === '' || ! wp_verify_nonce( self::posted( 'witen_2fa_nonce' ), self::profile_nonce_action( $user_id ) ) ) {
+			update_user_meta( $actor, self::META_REVEAL_ERROR, $error ); return;
+		}
+		$action = $actions[0];
+		if ( $actor !== $user_id && ( $action !== 'reset' || ! current_user_can( 'manage_options' ) ) ) { return; }
+		if ( $actor === $user_id && $action === 'reset' ) { return; }
+		if ( $action === 'cancel' ) {
+			if ( ! self::is_enabled( $user_id ) && self::pending_setup( $user_id ) !== [] ) { delete_user_meta( $user_id, self::META_SETUP ); }
+			return;
+		}
+		if ( $action === 'confirm' ) {
+			$setup = self::pending_setup( $user_id );
+			$record = get_user_meta( $user_id, self::META_SETUP, true );
+			$counter = $setup !== [] ? self::verify_totp( $setup['secret'], trim( self::posted( 'witen_totp_code' ) ) ) : false;
+			if ( self::is_enabled( $user_id ) || $counter === false || self::posted( 'witen_2fa_codes_saved' ) !== '1' ) {
+				update_user_meta( $actor, self::META_REVEAL_ERROR, __( 'Save your recovery codes and enter a valid authenticator code. If setup has expired, start it again.', 'witen-blocker' ) ); return;
+			}
+			// Consume this setup before activating so competing confirmation requests cannot both use it.
+			if ( ! delete_user_meta( $user_id, self::META_SETUP, $record ) ) { return; }
+			$hashes = array_map( 'wp_hash_password', $setup['codes'] );
+			self::clear_totp_counter( $user_id );
+			if ( ! update_user_meta( $user_id, self::META_SECRET_V2, self::encrypt_secret( $setup['secret'] ) )
+				|| ! update_user_meta( $user_id, self::META_BACKUP_CODES, $hashes )
+				|| ! self::consume_totp_counter( $user_id, $counter )
+				|| ! update_user_meta( $user_id, self::META_LAST_COUNTER, $counter )
+				|| ! update_user_meta( $user_id, self::META_ENABLED, true ) ) {
+				self::disable( $user_id );
+				update_user_meta( $user_id, self::META_SETUP, $record );
+				update_user_meta( $actor, self::META_REVEAL_ERROR, __( 'Unable to save two-factor setup. Please try again.', 'witen-blocker' ) ); return;
+			}
+			delete_user_meta( $user_id, self::META_SECRET );
+			delete_user_meta( $user_id, self::META_FAIL_COUNT );
+			delete_user_meta( $user_id, self::META_FAIL_LOCKOUT );
+			self::grant_backup_reveal( $user_id, $setup['codes'] );
+		} else {
+			if ( ! self::reauthenticate() ) {
+				update_user_meta( $actor, self::META_REVEAL_ERROR, __( 'Verify your current password and, when 2FA is enabled, an unused authenticator or recovery code. Too many failures temporarily lock further attempts.', 'witen-blocker' ) ); return;
+			}
+			if ( $action === 'enable' ) {
+				if ( self::is_enabled( $user_id ) ) { return; }
+				$secret = self::generate_secret();
+				$codes = self::new_backup_codes();
+				$encoded = (string) wp_json_encode( $codes );
+				$encrypted_secret = self::encrypt_secret( $secret );
+				$encrypted_codes = self::encrypt_secret( $encoded );
+				if ( $encrypted_secret === $secret || $encrypted_codes === $encoded ) {
+					update_user_meta( $actor, self::META_REVEAL_ERROR, __( 'Secure setup storage is unavailable. Check your WordPress authentication keys and PHP encryption support.', 'witen-blocker' ) ); return;
+				}
+				if ( ! update_user_meta( $user_id, self::META_SETUP, self::session_grant() + [ 'secret' => $encrypted_secret, 'codes' => $encrypted_codes ] ) ) {
+					update_user_meta( $actor, self::META_REVEAL_ERROR, __( 'Unable to start two-factor setup. Please try again.', 'witen-blocker' ) );
+				}
+				return;
+			}
+			if ( ! self::is_enabled( $user_id ) ) { return; }
+			if ( $action === 'disable' || $action === 'reset' ) {
+				self::disable( $user_id );
+			} elseif ( $action === 'regenerate' ) {
+				$codes = self::generate_backup_codes( $user_id );
+				if ( $codes === [] ) { update_user_meta( $actor, self::META_REVEAL_ERROR, __( 'Unable to save recovery codes. Please try again.', 'witen-blocker' ) ); return; }
+				self::grant_backup_reveal( $user_id, $codes );
+			} elseif ( $action === 'reveal_submit' ) {
+				update_user_meta( $user_id, self::META_REVEAL_GRANTED, self::session_grant() );
+			}
+		}
+		if ( class_exists( 'Witen_Audit_Log' ) ) {
+			Witen_Audit_Log::log( '2fa_' . $action, sprintf( 'Two-factor action %s completed for user ID %d', $action, $user_id ), [ 'user_id' => $user_id, 'severity' => 'info' ] );
+		}
+	}
 
     // ----------------------------------------------------------------
     // Base32 encoding
@@ -1225,43 +1035,5 @@ class Witen_Two_Factor {
         $core->buffer_event( $event );
     }
 
-    // Galois Field lookup tables for Reed-Solomon error correction in QR encoding.
-    // GF(256) with primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 (0x11D).
-    const QR_GF_EXP = [
-          1,   2,   4,   8,  16,  32,  64, 128,  29,  58, 116, 232, 205, 135,  19,  38,
-         76, 152,  45,  90, 180, 117, 234, 201, 143,   3,   6,  12,  24,  48,  96, 192,
-        157,  39,  78, 156,  37,  74, 148,  53, 106, 212, 181, 119, 238, 193, 159,  35,
-         70, 140,   5,  10,  20,  40,  80, 160,  93, 186, 105, 210, 185, 111, 222, 161,
-         95, 190,  97, 194, 153,  47,  94, 188, 101, 202, 137,  15,  30,  60, 120, 240,
-        253, 231, 211, 187, 107, 214, 177, 127, 254, 225, 223, 163,  91, 182, 113, 226,
-        217, 175,  67, 134,  17,  34,  68, 136,  13,  26,  52, 104, 208, 189, 103, 206,
-        129,  31,  62, 124, 248, 237, 199, 147,  59, 118, 236, 197, 151,  51, 102, 204,
-        133,  23,  46,  92, 184, 109, 218, 169,  79, 158,  33,  66, 132,  21,  42,  84,
-        168,  77, 154,  41,  82, 164,  85, 170,  73, 146,  57, 114, 228, 213, 183, 115,
-        230, 209, 191,  99, 198, 145,  63, 126, 252, 229, 215, 179, 123, 246, 241, 255,
-        227, 219, 171,  75, 150,  49,  98, 196, 149,  55, 110, 220, 165,  87, 174,  65,
-        130,  25,  50, 100, 200, 141,   7,  14,  28,  56, 112, 224, 221, 167,  83, 166,
-         81, 162,  89, 178, 121, 242, 249, 239, 195, 155,  43,  86, 172,  69, 138,   9,
-         18,  36,  72, 144,  61, 122, 244, 245, 247, 243, 251, 235, 203, 139,  11,  22,
-         44,  88, 176, 125, 250, 233, 207, 131,  27,  54, 108, 216, 173,  71, 142,   1,
-    ];
 
-    const QR_GF_LOG = [
-          0,   0,   1,  25,   2,  50,  26, 198,   3, 223,  51, 238,  27, 104, 199,  75,
-          4, 100, 224,  14,  52, 141, 239, 129,  28, 193, 105, 248, 200,   8,  76, 113,
-          5, 138, 101,  47, 225,  36,  15,  33,  53, 147, 142, 218, 240,  18, 130,  69,
-         29, 181, 194, 125, 106,  39, 249, 185, 201, 154,   9, 120,  77, 228, 114, 166,
-          6, 191, 139,  98, 102, 221,  48, 253, 226, 152,  37, 179,  16, 145,  34, 136,
-         54, 208, 148, 206, 143, 150, 219, 189, 241, 210,  19,  92, 131,  56,  70,  64,
-         30,  66, 182, 163, 195,  72, 126, 110, 107,  58,  40,  84, 250, 133, 186,  61,
-        202,  94, 155, 159,  10,  21, 121,  43,  78, 212, 229, 172, 115, 243, 167,  87,
-          7, 112, 192, 247, 140, 128,  99,  13, 103,  74, 222, 237,  49, 197, 254,  24,
-        227, 165, 153, 119,  38, 184, 180, 124,  17,  68, 146, 217,  35,  32, 137,  46,
-         55,  63, 209,  91, 149, 188, 207, 205, 144, 135, 151, 178, 220, 252, 190,  97,
-        242,  86, 211, 171,  20,  42,  93, 158, 132,  60,  57,  83,  71, 109,  65, 162,
-         31,  45,  67, 216, 183, 123, 164, 118, 196,  23,  73, 236, 127,  12, 111, 246,
-        108, 161,  59,  82,  41, 157,  85, 170, 251,  96, 134, 177, 187, 204,  62,  90,
-        203,  89,  95, 176, 156, 169, 160,  81,  11, 245,  22, 235, 122, 117,  44, 215,
-         79, 174, 213, 233, 230, 231, 173, 232, 116, 214, 244, 234, 168,  80,  88, 175,
-    ];
 }

@@ -62,11 +62,39 @@ final class NetworkAddress
         }
         if (str_contains($address, '/')) return false;
         [$base, $prefix] = array_pad(explode('/', $network, 2), 2, null);
-        if ($prefix === null) return hash_equals($base, $address);
-        $packedBase = inet_pton($base);
-        $packedAddress = inet_pton($address);
-        return $packedBase !== false && $packedAddress !== false && strlen($packedBase) === strlen($packedAddress)
-            && hash_equals(self::masked($packedBase, (int) $prefix), self::masked($packedAddress, (int) $prefix));
+        $packedBase = (string) inet_pton($base);
+        $packedAddress = (string) inet_pton($address);
+        $bits = $prefix === null ? strlen($packedBase) * 8 : (int) $prefix;
+        // Dual-stack sockets report IPv4 peers as ::ffff:a.b.c.d. Compare those in
+        // IPv4 form so IPv4 networks match them, and IPv4-mapped networks match
+        // plain IPv4 addresses. Other IPv6 networks keep the 16-byte form.
+        if (self::isMapped($packedBase) && $bits >= 96) {
+            $packedBase = substr($packedBase, 12);
+            $bits -= 96;
+        }
+        if (strlen($packedBase) === 4 && self::isMapped($packedAddress)) {
+            $packedAddress = substr($packedAddress, 12);
+        }
+        return strlen($packedBase) === strlen($packedAddress)
+            && hash_equals(self::masked($packedBase, $bits), self::masked($packedAddress, $bits));
+    }
+
+    /** Return the canonical address, unwrapping IPv4-mapped IPv6, or null when invalid. */
+    public static function canonical(string $address): ?string
+    {
+        if (filter_var($address, FILTER_VALIDATE_IP) === false) {
+            return null;
+        }
+        $packed = (string) inet_pton($address);
+        if (self::isMapped($packed)) {
+            $packed = substr($packed, 12);
+        }
+        return (string) inet_ntop($packed);
+    }
+
+    private static function isMapped(string $packed): bool
+    {
+        return strlen($packed) === 16 && str_starts_with($packed, str_repeat("\0", 10) . "\xff\xff");
     }
 
     /** @return list<string> */

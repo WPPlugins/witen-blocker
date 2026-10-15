@@ -713,10 +713,24 @@ class Client
         }
     }
 
-    /** Remove query strings before request metadata enters durable storage. */
+    /**
+     * Remove query strings, and headers outside the shared allowlist, before request metadata
+     * enters durable storage. The SDK never adds headers itself; this bounds what integrations pass.
+     */
     private function normalizeBufferedEvent(array $event): array
     {
         $event['event_id'] ??= bin2hex(random_bytes(16));
+        if (array_key_exists('headers', $event)) {
+            $headers = is_array($event['headers']) ? Security\HeaderPolicy::default()->sanitizeHeaders($event['headers']) : [];
+            if ($headers === []) {
+                unset($event['headers']);
+            } else {
+                $event['headers'] = $headers;
+            }
+        }
+        if (isset($event['raw_line']) && is_string($event['raw_line'])) {
+            $event['raw_line'] = Security\HeaderPolicy::default()->sanitizeRawLine($event['raw_line'])[0];
+        }
         if (isset($event['request_uri']) && is_scalar($event['request_uri'])) {
             $uri = substr((string) $event['request_uri'], 0, 4096);
             $path = parse_url($uri, PHP_URL_PATH);
