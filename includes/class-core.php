@@ -91,6 +91,8 @@ class Witen_Core {
     /** @var \Witen\Client|null */
     private $client = null;
 
+    private ?\Witen\Security\SpamBlocklist $spam_blocklist = null;
+
     // License tier (fetched from collector /api/v1/features)
     /** @var string */
     private $license_tier    = '';
@@ -129,9 +131,11 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.51';
+	const PLUGIN_VERSION     = '0.6.52';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
+    /** Longest lockout Warden accepts from a WordPress caller (see Witen_Event_Normalizer). */
+    const WARDEN_MAX_BAN_SEC = 86400;
     const BACKGROUND_HOOK    = 'witen_background_maintenance';
     const BACKGROUND_SCHEDULE = 'witen_every_five_minutes';
     const BACKGROUND_INTERVAL = 5 * MINUTE_IN_SECONDS;
@@ -169,6 +173,15 @@ class Witen_Core {
 
     private function get_login_ban_sec(): int {
         return self::resolve_login_setting( 'LOGIN_BAN_SEC', 'login_ban_sec', self::LOGIN_BAN_SEC );
+    }
+
+    /**
+     * How long a sign-in lockout actually lasts. Requests to Warden are capped at
+     * WARDEN_MAX_BAN_SEC when the event is normalized, so socket mode never lasts longer.
+     */
+    public function get_effective_login_ban_sec(): int {
+        $seconds = $this->get_login_ban_sec();
+        return $this->using_socket ? min( $seconds, self::WARDEN_MAX_BAN_SEC ) : $seconds;
     }
 
     /** Resolve the same effective limits for enforcement and administration. */
@@ -423,17 +436,20 @@ class Witen_Core {
             // WordPress owns the durable event/receipt outboxes. Only feed
             // responses are cached here, separately for each site and transport.
             $scope = hash( 'sha256', $this->site_id . ':' . $this->api_key . ':' . $this->collector_url . ':' . $this->socket_path . ':' . get_class( $transport ) );
+            $cache = new Witen_WordPress_Cache( $scope );
             $this->client = new \Witen\Client(
                 $transport,
-                new Witen_WordPress_Cache( $scope ),
+                $cache,
                 $this->site_id,
                 (string) $this->node_id,
                 $hmac_key,
                 'open',
                 $this->get_source_info()
             );
+            $this->spam_blocklist = new \Witen\Security\SpamBlocklist( $cache, $transport, $hmac_key );
         } catch ( \InvalidArgumentException | \RuntimeException $e ) {
             $this->client = null;
+            $this->spam_blocklist = null;
             if ( is_admin() ) {
                 add_action( 'admin_notices', function () {
                     echo '<div class="notice notice-warning"><p>'
@@ -446,6 +462,41 @@ class Witen_Core {
 
     public function get_client(): ?\Witen\Client {
         return $this->client;
+    }
+
+    /** Local comment checks must never perform collector I/O or install a site-wide ban. */
+    public function is_shared_comment_spammer(): bool {
+        if ( ! $this->shared_spam_enabled() || $this->spam_blocklist === null ) {
+            return false;
+        }
+        $ip = $this->get_client_ip();
+        return ! $this->is_localhost( $ip ) && $this->is_enforceable_target( $ip )
+            && ! $this->is_allowlisted( $ip ) && $this->spam_blocklist->contains( $ip );
+    }
+
+    private function shared_spam_enabled(): bool {
+        return ( $this->api_key !== '' || $this->using_socket ) && (bool) get_option( 'witen_shared_spam_enabled', true );
+    }
+
+    /** @return array{status:string,count:int} */
+    public function shared_spam_status(): array {
+        if ( ! $this->shared_spam_enabled() ) {
+            return [ 'status' => 'disabled', 'count' => 0 ];
+        }
+        $snapshot = $this->spam_blocklist?->snapshot();
+        return [ 'status' => $snapshot['status'] ?? 'unavailable', 'count' => count( $snapshot['ips'] ?? [] ) ];
+    }
+
+    private function refresh_spam_blocklist(): void {
+        if ( ! $this->shared_spam_enabled() || $this->spam_blocklist === null || get_transient( 'witen_spam_refresh_attempt' ) ) {
+            return;
+        }
+        set_transient( 'witen_spam_refresh_attempt', time(), 5 * MINUTE_IN_SECONDS );
+        try {
+            $this->spam_blocklist->refresh();
+        } catch ( \RuntimeException | \JsonException $error ) {
+            // A failed refresh retains valid data until its published expiry.
+        }
     }
 
     /**
@@ -857,6 +908,7 @@ class Witen_Core {
 		$this->maybe_sync_profile_selection();
 		$this->maybe_sync_managed_allowlist();
         $this->maybe_sync_blocklist();
+        $this->refresh_spam_blocklist();
 		if ( $this->can_use_htaccess_backups() && ! $this->using_socket ) {
 			( new Witen_Htaccess_Backups( $this->collector_url, $this->api_key ) )->run();
 		}
@@ -1643,11 +1695,7 @@ class Witen_Core {
         if ( $this->is_localhost( $ip ) ) {
             return;
         }
-        $failures = get_transient( self::TRANSIENT_LOGIN_WINDOW );
-        if ( is_array( $failures ) && isset( $failures[ $ip ] ) ) {
-            $failures = ( new Witen_Login_Defense() )->clear_failures( $failures, $ip );
-            set_transient( self::TRANSIENT_LOGIN_WINDOW, $failures, DAY_IN_SECONDS );
-        }
+        $this->clear_account_login_failures( $ip, \Witen\Security\LoginThrottle::accountTag( $user_login ) );
         $this->buffer_event( [
             'source'       => 'wordpress-plugin',
             'category'     => 'http_wordpress_login_success',
@@ -1672,17 +1720,21 @@ class Witen_Core {
 		// A verified password awaiting a factor is an incomplete sign-in,
 		// not a failure. Never exempt bad credentials or mixed error results.
 		if ( $error instanceof WP_Error && $error->get_error_codes() === [ 'witen_2fa_required' ] ) {
+			$this->record_login_factor_pending( is_scalar( $username ) ? (string) $username : '' );
 			return;
 		}
         $ip = $this->get_client_ip();
         if ( $this->is_localhost( $ip ) ) {
             return;
         }
-		$user_exists = function_exists( 'username_exists' ) && username_exists( is_scalar( $username ) ? (string) $username : '' ) !== false;
-		// Failures are always counted and reported; only a resolved visitor can be banned.
-		$failure_count = $this->record_login_failure( $ip );
+		$submitted = is_scalar( $username ) ? (string) $username : '';
+		$user_exists = function_exists( 'username_exists' ) && username_exists( $submitted ) !== false;
+		// Failures are always counted and reported; only a resolved visitor can be banned. Each one
+		// names the account it guessed, so another account's sign-in cannot clear it.
+		$failure_count = $this->record_login_failure( $ip, \Witen\Security\LoginThrottle::accountTag( self::login_account_name( $submitted ) ) );
 		$enforceable = $this->is_enforceable_target( $ip );
-		$enforcement_request = $enforceable && $this->using_socket && $failure_count >= $this->get_login_max_failures() ? [
+		// An allowlisted address is never locked out, so never ask Warden to firewall it.
+		$enforcement_request = $enforceable && $this->using_socket && ! $this->is_allowlisted( $ip ) && $failure_count >= $this->get_login_max_failures() ? [
 			'action'       => 'block',
 			'reason'       => 'wordpress_login_threshold',
 			'duration_sec' => $this->get_login_ban_sec(),
@@ -1703,8 +1755,8 @@ class Witen_Core {
 			'enforcement_request' => $enforcement_request,
         ] );
 
-        Witen_Audit_Log::log( 'login_failed', "Failed login attempt for {$username}", [
-            'username' => $username,
+        Witen_Audit_Log::log( 'login_failed', "Failed login attempt for {$submitted}", [
+            'username' => $submitted,
         ] );
 
         if ( $enforceable && ! $this->using_socket && $failure_count >= $this->get_login_max_failures() ) {
@@ -1713,10 +1765,98 @@ class Witen_Core {
     }
 
     /**
-     * Serialize the transient read-modify-write with an atomic option insert.
-     * If lock contention persists, fail secure by returning the ban threshold.
+     * Audit a correct password still waiting for its second factor. It is neither a failure nor a
+     * completed sign-in: it is never reported, never counted, and never clears the failure window
+     * or a ban, so one valid password cannot reset the count between guesses.
      */
-    private function record_login_failure( string $ip ): int {
+    private function record_login_factor_pending( string $username ): void {
+        Witen_Audit_Log::log( \Witen\Security\LoginThrottle::FACTOR_PENDING, "Correct password for {$username}; waiting for the two-factor code", [
+            'username' => $username,
+        ] );
+    }
+
+    /**
+     * The account a submitted login names: the canonical user_login when it matches an existing
+     * user by login or email, so failures and the matching success carry the same account tag.
+     * Unknown names are kept as submitted; they can only be cleared by a success with that name.
+     */
+    private static function login_account_name( string $submitted ): string {
+        $name = trim( $submitted );
+        // user_login is at most 60 characters and user_email 100; longer input cannot match.
+        if ( $name === '' || strlen( $name ) > 255 || ! function_exists( 'get_user_by' ) ) {
+            return $name;
+        }
+        $user = get_user_by( 'login', $name );
+        if ( ! is_object( $user ) && str_contains( $name, '@' ) ) {
+            $user = get_user_by( 'email', $name );
+        }
+        if ( is_object( $user ) && isset( $user->user_login ) && is_string( $user->user_login ) && trim( $user->user_login ) !== '' ) {
+            return $user->user_login;
+        }
+        return $name;
+    }
+
+    /**
+     * Count one failure against $ip, tagged with the guessed account. If lock contention
+     * persists, fail secure by returning the ban threshold.
+     */
+    private function record_login_failure( string $ip, ?string $account_tag ): int {
+        $count = $this->with_login_window_lock( function () use ( $ip, $account_tag ): int {
+            $failures = get_transient( self::TRANSIENT_LOGIN_WINDOW );
+            if ( ! is_array( $failures ) ) {
+                $failures = [];
+            }
+            [ $failures, $count ] = ( new Witen_Login_Defense() )->record_failure(
+                $failures,
+                $ip,
+                time(),
+                $this->get_login_window_sec(),
+                $account_tag
+            );
+            set_transient( self::TRANSIENT_LOGIN_WINDOW, $failures, DAY_IN_SECONDS );
+            return $count;
+        } );
+        return $count ?? $this->get_login_max_failures();
+    }
+
+    /**
+     * Clear only the signing-in account's failures for $ip. Failures against other accounts stay,
+     * and a sign-in never lifts a local ban: bans expire on their own, which is stricter than the
+     * SDK rule of lifting only when the remaining failures are below the limit. If the lock is
+     * unavailable, nothing is cleared.
+     */
+    private function clear_account_login_failures( string $ip, ?string $account_tag ): void {
+        // Most sign-ins follow no failure; skip the lock writes when there is nothing to clear.
+        $stored = get_transient( self::TRANSIENT_LOGIN_WINDOW );
+        if ( ! is_array( $stored ) || ! array_key_exists( $ip, $stored ) ) {
+            return;
+        }
+        $this->with_login_window_lock( function () use ( $ip, $account_tag ): int {
+            $failures = get_transient( self::TRANSIENT_LOGIN_WINDOW );
+            if ( ! is_array( $failures ) || ! array_key_exists( $ip, $failures ) ) {
+                return 0;
+            }
+            [ $cleared, $remaining ] = ( new Witen_Login_Defense() )->clear_account_failures(
+                $failures,
+                $ip,
+                $account_tag,
+                time(),
+                $this->get_login_window_sec()
+            );
+            if ( $cleared !== $failures ) {
+                set_transient( self::TRANSIENT_LOGIN_WINDOW, $cleared, DAY_IN_SECONDS );
+            }
+            return $remaining;
+        } );
+    }
+
+    /**
+     * Serialize the failure window's transient read-modify-write with an atomic option insert.
+     * Returns null, without running $update, when the lock stays contended.
+     *
+     * @param callable():int $update
+     */
+    private function with_login_window_lock( callable $update ): ?int {
         $lock = self::OPTION_PREFIX . 'login_window_lock';
         $token = bin2hex( random_bytes( 16 ) );
         $acquired = false;
@@ -1733,22 +1873,11 @@ class Witen_Core {
             usleep( 10000 );
         }
         if ( ! $acquired ) {
-            return $this->get_login_max_failures();
+            return null;
         }
 
         try {
-            $failures = get_transient( self::TRANSIENT_LOGIN_WINDOW );
-            if ( ! is_array( $failures ) ) {
-                $failures = [];
-            }
-            [ $failures, $count ] = ( new Witen_Login_Defense() )->record_failure(
-                $failures,
-                $ip,
-                time(),
-                $this->get_login_window_sec()
-            );
-            set_transient( self::TRANSIENT_LOGIN_WINDOW, $failures, DAY_IN_SECONDS );
-            return $count;
+            return $update();
         } finally {
             $held = get_option( $lock, [] );
             if ( is_array( $held ) && hash_equals( $token, (string) ( $held['token'] ?? '' ) ) ) {
@@ -2270,6 +2399,16 @@ class Witen_Core {
     public function unblock_ip( string $ip ): bool {
         if ( ! isset( $this->bad_ips[ $ip ] ) && ! isset( $this->manual_blocks[ $ip ] ) ) {
             return false;
+        }
+        // Warden enforces the blocklist at the firewall and restores it on every sync.
+        // Only a block WordPress placed itself can be lifted from WordPress.
+        if ( $this->using_socket ) {
+            if ( ! isset( $this->manual_blocks[ $ip ] ) ) {
+                return false;
+            }
+            unset( $this->manual_blocks[ $ip ] );
+            $this->save_state();
+            return true;
         }
         unset( $this->bad_ips[ $ip ] );
         unset( $this->manual_blocks[ $ip ] );
@@ -2892,6 +3031,15 @@ class Witen_Core {
         return $this->manual_blocks + $this->bad_ips;
     }
 
+    /** Whether Warden blocks this address at the firewall, where WordPress cannot lift it. */
+    public function is_firewall_enforced( string $ip ): bool {
+        return $this->using_socket && isset( $this->bad_ips[ $ip ] );
+    }
+
+    public function is_manual_block( string $ip ): bool {
+        return isset( $this->manual_blocks[ $ip ] );
+    }
+
     /**
      * Return installed IP blocks with provenance without changing the compact
      * timestamp maps used on the request hot path.
@@ -2904,7 +3052,7 @@ class Witen_Core {
             if ( is_string( $ip ) && filter_var( $ip, FILTER_VALIDATE_IP ) ) {
                 $entries[ $ip ] = [
                     'timestamp' => is_numeric( $timestamp ) ? (int) $timestamp : 0,
-                    'sources'   => [ 'Witen feed' ],
+                    'sources'   => [ $this->using_socket ? self::WARDEN_FEED_LABEL : 'Witen feed' ],
                 ];
             }
         }
@@ -2923,6 +3071,8 @@ class Witen_Core {
         }
         return $entries;
     }
+
+    const WARDEN_FEED_LABEL = 'Witen feed via Warden firewall';
 
     /** Map enforcement reasons to stable, user-facing provenance labels. */
     public static function block_source_label( string $reason ): string {

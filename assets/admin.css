@@ -45,3 +45,8 @@ a.witen-stat-link:hover .witen-stat-value { color: #2271b1; }
 .witen-bar-active:hover { background: #135e96; }
 .witen-network-stat { border-left: 3px solid #8b5cf6; }
  
+.witen-warden-note { border-left: 3px solid #b7791f; }
+.witen-warden-note h3 { margin: 16px 0 6px; font-size: 14px; }
+.witen-warden-steps { list-style: disc; margin: 0 0 12px 20px; }
+.witen-warden-steps li { margin-bottom: 8px; line-height: 1.6; }
+.witen-firewall-held { color: #646970; }

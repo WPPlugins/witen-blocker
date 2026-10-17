@@ -92,25 +92,27 @@ class LocalSecurityStore
         $this->mutate(function (array &$state) use ($category, $ip, $context): void {
             $settings = $this->settings();
             $this->append($state, $category, $ip, $context);
-            if (!$this->isLoginFailure($category) && $category !== 'login_success' && !str_ends_with($category, '_login_success')) return;
+            if (!LoginThrottle::isFailure($category) && !LoginThrottle::isSuccess($category)) return;
             $key = $this->loginKey($ip, (string) ($settings['privacy_mode'] ?? 'standard'));
             $now = time();
             $cutoff = $now - (int) $settings['login_window_seconds'];
-            foreach ($state['login_failures'] as $identity => $timestamps) {
-                $timestamps = is_array($timestamps) ? array_values(array_filter($timestamps, static fn (mixed $timestamp): bool => is_int($timestamp) && $timestamp >= $cutoff && $timestamp <= $now)) : [];
-                if ($timestamps === []) unset($state['login_failures'][$identity]);
-                else $state['login_failures'][$identity] = array_slice($timestamps, -50);
+            foreach ($state['login_failures'] as $identity => $entries) {
+                $entries = LoginThrottle::window($entries, $cutoff, $now);
+                if ($entries === []) unset($state['login_failures'][$identity]);
+                else $state['login_failures'][$identity] = $entries;
             }
-            if ($this->isLoginFailure($category)) {
+            $tag = LoginThrottle::accountTag($context['username'] ?? null);
+            if (LoginThrottle::isFailure($category)) {
                 if (isset($state['login_failures'][$key]) || count($state['login_failures']) < 4096) {
-                    $state['login_failures'][$key][] = $now;
+                    $state['login_failures'][$key][] = LoginThrottle::failureEntry($now, $tag);
                     $state['login_failures'][$key] = array_slice($state['login_failures'][$key], -50);
                 }
-            } else {
-                unset($state['login_failures'][$key]);
+            } elseif (isset($state['login_failures'][$key])) {
+                $state['login_failures'][$key] = LoginThrottle::afterSuccess($state['login_failures'][$key], $tag);
+                if ($state['login_failures'][$key] === []) unset($state['login_failures'][$key]);
             }
             $failures = count($state['login_failures'][$key] ?? []);
-            \Witen\Security\LoginThrottle::record(
+            LoginThrottle::record(
                 $state['login_bans'],
                 $key,
                 $category,
@@ -282,7 +284,7 @@ class LocalSecurityStore
         // Migrate existing observation history once, before audit-log removal.
         if (!array_key_exists('login_failures', $decoded) && is_array($state['events'])) {
             foreach (array_reverse($state['events']) as $event) {
-                if (!is_array($event) || !$this->isLoginFailure((string) ($event['category'] ?? ''))) continue;
+                if (!is_array($event) || !LoginThrottle::isFailure((string) ($event['category'] ?? ''))) continue;
                 $key = (string) ($event['ip'] ?? '');
                 $timestamp = $event['timestamp'] ?? null;
                 if ($key === '' || !is_int($timestamp) || $timestamp < time() - 86400 || $timestamp > time()) continue;
@@ -311,11 +313,6 @@ class LocalSecurityStore
         foreach (['request_uri', 'username', 'label', 'reason'] as $key) if (isset($context[$key]) && is_scalar($context[$key])) $safe[$key] = substr((string) $context[$key], 0, 500);
         array_unshift($state['events'], array_merge(['timestamp' => time(), 'category' => substr($category, 0, 80), 'ip' => $ip], $safe));
         $state['events'] = array_slice($state['events'], 0, self::MAX_EVENTS);
-    }
-
-    private function isLoginFailure(string $category): bool
-    {
-        return $category === 'login_failed' || str_ends_with($category, '_login_failed');
     }
 
     private function loginKey(string $ip, string $privacyMode): string

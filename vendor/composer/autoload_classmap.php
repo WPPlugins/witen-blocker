@@ -45,6 +45,7 @@ return array(
     'Witen\\Security\\ProxyRangeSource' => $vendorDir . '/witen/witen-php/src/Security/ProxyRangeSource.php',
     'Witen\\Security\\QuarantineManager' => $vendorDir . '/witen/witen-php/src/Security/QuarantineManager.php',
     'Witen\\Security\\RequestClassifier' => $vendorDir . '/witen/witen-php/src/Security/RequestClassifier.php',
+    'Witen\\Security\\SpamBlocklist' => $vendorDir . '/witen/witen-php/src/Security/SpamBlocklist.php',
     'Witen\\Security\\ThreatNetworkCatalog' => $vendorDir . '/witen/witen-php/src/Security/ThreatNetworkCatalog.php',
     'Witen\\Security\\TrustedProxyPolicy' => $vendorDir . '/witen/witen-php/src/Security/TrustedProxyPolicy.php',
     'Witen\\SensorCredential' => $vendorDir . '/witen/witen-php/src/SensorCredential.php',

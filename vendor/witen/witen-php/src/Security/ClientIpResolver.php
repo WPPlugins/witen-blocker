@@ -113,18 +113,23 @@ final class ClientIpResolver
             $signals = [];
             $egress = null;
             $spoof = [];
+            $unlistedProxy = false;
             if ($known !== null) {
                 $signals[] = ClientIpResult::SIGNAL_CDN_PEER_UNTRUSTED;
             } else {
                 if (self::hasForwardingHeader($server)) {
                     $signals[] = ClientIpResult::SIGNAL_FORWARDED_FROM_UNTRUSTED;
+                    // A private-network peer that forwards is almost always the site's own reverse
+                    // proxy the operator has not listed yet. Banning it would lock out everyone
+                    // behind it, so it is recorded but never enforced until it is listed.
+                    $unlistedProxy = $scope === 'private';
                 }
                 $spoof = $this->spoofedHeaders($server);
                 $egress = $this->policy->clientEgressOfPacked($packedPeer);
             }
             return new ClientIpResult(
                 $peer, $peer, ClientIpResult::STATUS_DIRECT, ClientIpResult::SOURCE_PEER, null, $known ?? $egress, null, 0,
-                $known === null && TrustedProxyPolicy::scopeOfPacked($packedPeer) !== 'unroutable', $scope, $signals,
+                $known === null && !$unlistedProxy && TrustedProxyPolicy::scopeOfPacked($packedPeer) !== 'unroutable', $scope, $signals,
                 $known === null ? $peer : null,
                 $known === null ? null : $peer,
                 $known !== null ? ClientIpResult::CLASS_CDN_EDGE : ($egress !== null ? ClientIpResult::CLASS_CLIENT_EGRESS : null),

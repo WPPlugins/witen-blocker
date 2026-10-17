@@ -280,11 +280,14 @@ class SocketTransport implements TransportInterface, ResponseMetadata
         if ($method === 'GET' && preg_match('#^/api/v1/network-stats(?:\?.*)?$#', $path)) {
             return '/v1/network-stats';
         }
+        if ($method === 'GET' && $path === '/api/v1/spam-blocklist') {
+            return '/v1/spam-blocklist';
+        }
         // Only the non-administrative plugin contract is reachable through
         // this transport. Do not turn arbitrary native paths into a confused
         // deputy for Warden's administration socket.
         $native = [
-            'GET /v1/blocklist', 'GET /v1/network-stats', 'GET /v1/capabilities', 'GET /health',
+            'GET /v1/blocklist', 'GET /v1/spam-blocklist', 'GET /v1/network-stats', 'GET /v1/capabilities', 'GET /health',
             'POST /v1/events', 'POST /v1/check', 'GET /v1/receipts', 'POST /v1/receipts',
         ];
         if (in_array($method . ' ' . $path, $native, true)) {

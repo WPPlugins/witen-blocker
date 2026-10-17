@@ -239,8 +239,25 @@ final class Witen_Admin_Actions {
 
     /** @return array{0:string,1:string} */
     public function unblock_ip( Witen_Core $core, string $ip ): array {
-        $core->unblock_ip( $ip );
-        return [ 'success', "IP {$ip} removed from blocklist." ];
+        if ( ! $core->is_using_socket() ) {
+            $core->unblock_ip( $ip );
+            return [ 'success', "IP {$ip} removed from blocklist." ];
+        }
+        $firewall = $core->is_firewall_enforced( $ip );
+        if ( $core->unblock_ip( $ip ) ) {
+            return $firewall
+                ? [ 'warning', "Removed your WordPress block for {$ip}. It is also on the Witen blocklist, so Warden still blocks it at the firewall. " . self::warden_never_block_hint( $ip ) ]
+                : [ 'success', "IP {$ip} removed from blocklist." ];
+        }
+        if ( $firewall ) {
+            return [ 'error', "{$ip} is on the Witen blocklist, which Warden enforces at this server's firewall. WordPress cannot lift it. " . self::warden_never_block_hint( $ip ) ];
+        }
+        return [ 'error', "WordPress is not blocking {$ip}. If Warden locked it out, run: sudo warden unban {$ip}" ];
+    }
+
+    /** The one way to let a Witen blocklist address through Warden's firewall. */
+    public static function warden_never_block_hint( string $ip ): string {
+        return "To let it through, add \"{$ip}\" to never_block in /etc/witen/warden.toml on the server and run: sudo warden reload";
     }
 
     /** @return array{0:string,1:string} */
@@ -272,14 +289,23 @@ final class Witen_Admin_Actions {
         }
 
         if ( $action === 'unblock' || $action === 'unallowlist' ) {
+            $kept = 0;
             foreach ( $ips as $ip ) {
                 if ( $context === 'allowlist' ) {
                     $core->unallowlist_ip( $ip );
-                } else {
-                    $core->unblock_ip( $ip );
+                } elseif ( ! $core->unblock_ip( $ip ) && $core->is_firewall_enforced( $ip ) ) {
+                    ++$kept;
                 }
             }
+            if ( $kept > 0 ) {
+                $removed = count( $ips ) - $kept;
+                return [ $removed > 0 ? 'warning' : 'error', ( $removed === 1 ? '1 IP' : "{$removed} IPs" ) . " removed. {$kept} " . ( $kept === 1 ? 'IP is' : 'IPs are' ) . " blocked by Warden at the firewall and cannot be lifted from WordPress; see the Warden note on this page." ];
+            }
             return [ 'success', count( $ips ) . ' IPs removed.' ];
+        }
+
+        if ( $action === 'allowlist' && $context === 'blocked' && $core->is_using_socket() ) {
+            return [ 'error', 'Allowlisting from the blocklist is off while Warden enforces it at the firewall. Use the Allowlist page for WordPress exceptions, and never_block in /etc/witen/warden.toml for the firewall.' ];
         }
 
         if ( $action === 'allowlist' ) {

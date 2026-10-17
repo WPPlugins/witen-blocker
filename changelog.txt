@@ -1,5 +1,15 @@
 === Witen Blocker Changelog ===
 
+= 0.6.52 =
+* Check comments on connected sites against a separate shared spammer list. An address joins it only after honeypot detections from different customer licenses and sensors. Matching comments go to the Spam folder for review and never block pages or logins. Turn it off in Settings.
+* Report why a stored comment was marked as spam: honeypot, timing, or the shared list. Comment text and email addresses are never sent.
+* Never ban an unlisted reverse proxy on a private network. Failed logins through it are still recorded and counted. Trusted proxies now says plainly when a public address that sends forwarding headers can be banned.
+* Record a correct password still waiting for its two-factor code in the audit log. It never counts as a failed login, never resets the failure count, and never lifts a ban.
+* Count each failed login against the account it tried. Signing in clears only that account's failures, so a valid password for one account cannot reset the count against another. Failed logins recorded before the update keep counting.
+* With a local Warden, show which blocks live in the server firewall. WordPress cannot lift those, so the blocklist no longer offers Unblock for them, and a new note gives the exact server command for each kind of block.
+* Never ask a local Warden to lock out an allowlisted address after failed logins.
+* Bundle Witen SDK 1.7.
+
 = 0.6.51 =
 * Enter your password and optional authenticator or recovery code together on the login form. A valid password awaiting a two-factor code no longer generates failure reports, audit entries, or login lockouts.
 * Show the authenticator QR code, secret, and eight recovery codes during setup. Enable two-factor authentication only after confirming a working authenticator code and saving the recovery codes.

@@ -100,7 +100,7 @@ class Witen_Spam {
     }
 
     /**
-     * Return the local form checks that matched this submission.
+     * Return form checks and the locally cached shared-list decision.
      * @return list<string>
      */
     public static function get_reasons(): array {
@@ -110,6 +110,9 @@ class Witen_Spam {
         }
         if ( ! self::has_valid_timestamp() ) {
             $reasons[] = 'js_timestamp';
+        }
+        if ( self::get_core()?->is_shared_comment_spammer() ) {
+            $reasons[] = 'shared_list';
         }
         return $reasons;
     }
@@ -150,6 +153,17 @@ class Witen_Spam {
                 'ip'           => $ip,
                 'user_agent'   => $ua,
                 'request_uri'  => isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '/',
+                'classifier_hits' => [ [
+                    'classifier' => 'wordpress_comment_spam',
+                    'confidence' => 1.0,
+                    'attributes' => [
+                        'schema'       => 'witen.comment-spam/v1',
+                        'decision'     => 'spam',
+                        'honeypot'     => in_array( 'honeypot', $reasons, true ) ? 'true' : 'false',
+                        'js_timestamp' => in_array( 'js_timestamp', $reasons, true ) ? 'true' : 'false',
+                        'shared_list'  => in_array( 'shared_list', $reasons, true ) ? 'true' : 'false',
+                    ],
+                ] ],
             ] );
         }
 

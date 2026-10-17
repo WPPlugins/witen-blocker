@@ -32,6 +32,7 @@ class Witen_Admin {
         add_action( 'admin_post_witen_unallowlist_ip', [ $this, 'handle_unallowlist_ip' ] );
         add_action( 'admin_post_witen_bulk_action', [ $this, 'handle_bulk_action' ] );
         add_action( 'admin_post_witen_save_settings', [ $this, 'handle_save_settings' ] );
+        add_action( 'admin_post_witen_save_spam_settings', [ $this, 'handle_save_spam_settings' ] );
         add_action( 'admin_post_witen_save_login_limits', [ $this, 'handle_save_login_limits' ] );
         add_filter( 'plugin_action_links', [ $this, 'plugin_action_links' ], 10, 2 );
         add_filter( 'plugin_row_meta', [ $this, 'plugin_row_meta' ], 10, 2 );
@@ -580,7 +581,7 @@ class Witen_Admin {
             return;
         }
         echo '<div class="notice notice-warning"><p><strong>' . esc_html__( 'Witen needs your reverse proxy addresses.', 'witen-blocker' ) . '</strong> '
-            . esc_html__( 'Witen no longer trusts X-Real-IP from every sender, because any visitor could set it to dodge a ban or get someone else banned. Until you enter the addresses of your own proxy, visitors are recorded at the proxy address and are not banned.', 'witen-blocker' )
+            . esc_html__( 'Witen no longer trusts X-Real-IP from every sender, because any visitor could set it to dodge a ban or get someone else banned. Until you enter the addresses of your own proxy, visitors are recorded at the proxy address. A proxy on a private network is never banned. A proxy on a public address can be, and that locks out everyone behind it.', 'witen-blocker' )
             . ' <a href="' . esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings#witen-trusted-proxies' ) ) . '">' . esc_html__( 'Add proxy addresses', 'witen-blocker' ) . '</a></p></div>';
     }
 
@@ -914,6 +915,27 @@ class Witen_Admin {
                 </details>
             </div>
 
+            <div class="witen-card" id="witen-comment-protection">
+                <h2><?php esc_html_e( 'Shared comment spam protection', 'witen-blocker' ); ?></h2>
+                <p><?php esc_html_e( 'Connected sites can mark comments from known spammers as spam. Comments remain available in the Spam folder for review. Honeypot and timing checks also run locally.', 'witen-blocker' ); ?></p>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <?php wp_nonce_field( 'witen_save_spam_settings', '_witen_nonce' ); ?>
+                    <input type="hidden" name="action" value="witen_save_spam_settings">
+                    <label><input type="checkbox" name="shared_spam_enabled" value="1" <?php checked( (bool) get_option( 'witen_shared_spam_enabled', true ) ); ?>> <?php esc_html_e( 'Use the shared spammer list for comments', 'witen-blocker' ); ?></label>
+                    <p class="description"><?php esc_html_e( 'This list applies to comments only. It does not add login, firewall, or site-wide blocks. The list refreshes in the background; unavailable or expired data does not reject comments.', 'witen-blocker' ); ?></p>
+                    <?php $spam_status = $core->shared_spam_status(); ?>
+                    <p><?php if ( $spam_status['status'] === 'current' ) {
+                        /* translators: %d: Addresses in the current shared spammer list. */
+                        printf( esc_html__( 'Current shared list: %d addresses.', 'witen-blocker' ), (int) $spam_status['count'] );
+                    } elseif ( $spam_status['status'] === 'disabled' ) {
+                        esc_html_e( 'Shared protection is off or this site is not connected.', 'witen-blocker' );
+                    } else {
+                        esc_html_e( 'Awaiting a current shared list. Local checks remain active.', 'witen-blocker' );
+                    } ?></p>
+                    <button type="submit" class="button"><?php esc_html_e( 'Save comment protection', 'witen-blocker' ); ?></button>
+                </form>
+            </div>
+
             <div class="witen-card" id="witen-advanced-settings">
                 <h2><?php esc_html_e( 'Advanced Settings', 'witen-blocker' ); ?></h2>
                 <p class="description"><?php esc_html_e( 'Advanced tools can make the site unavailable when used incorrectly.', 'witen-blocker' ); ?></p>
@@ -1032,9 +1054,13 @@ class Witen_Admin {
         $items    = array_slice( $ips, $offset, $per_page, true );
         $pages    = ceil( $total / $per_page );
         $sync_status = get_option( Witen_Core::BLOCKLIST_SYNC_STATUS_OPTION, [] );
+        $warden = $core->is_using_socket();
+        $actionable = false;
         ?>
         <div class="wrap witen-wrap"><h1><?php esc_html_e( 'IP Blocklist', 'witen-blocker' ); ?></h1><?php $this->render_firewall_navigation(); $this->render_notice(); ?>
+            <?php if ( $warden ) { $this->render_warden_firewall_note( $core ); } ?>
             <div class="witen-card"><h2><?php esc_html_e( 'Manual Block', 'witen-blocker' ); ?></h2>
+                <?php if ( $warden ) : ?><p class="description"><?php esc_html_e( 'Blocks you add here stop requests inside WordPress, and you can lift them here. To block at the firewall instead, run this on the server:', 'witen-blocker' ); ?> <code>sudo warden ban 203.0.113.7</code></p><?php endif; ?>
                 <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: flex; gap: 10px; align-items: flex-end;">
                     <?php wp_nonce_field( 'witen_block_ip', '_witen_nonce' ); ?><input type="hidden" name="action" value="witen_block_ip">
                     <div><input type="text" name="ip" placeholder="IP address" required pattern="[0-9a-fA-F:.\/]+" style="width: 250px;"></div>
@@ -1062,13 +1088,37 @@ class Witen_Admin {
                     <?php endif; ?>
                     <table class="witen-table"><thead><tr><th style="width: 30px;"><input type="checkbox" id="witen-select-all"></th><th><?php esc_html_e( 'IP', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'Source', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'First Seen', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'Actions', 'witen-blocker' ); ?></th></tr></thead><tbody>
                     <?php if ( empty( $items ) ) : ?><tr><td colspan="5" style="color: #646970;"><?php esc_html_e( 'No matching blocklist entries.', 'witen-blocker' ); ?></td></tr>
-                    <?php else : $current_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : ''; foreach ( $items as $ip => $entry ) : ?>
-                        <tr><td><input type="checkbox" name="ips[]" value="<?php echo esc_attr( $ip ); ?>"></td><td class="ip"><?php echo esc_html( $ip ); ?></td><td><?php echo esc_html( implode( ', ', $entry['sources'] ) ); ?></td><td><?php echo esc_html( $entry['timestamp'] > 0 ? ( wp_date( 'Y-m-d H:i:s', $entry['timestamp'] ) ?: 'Unknown' ) : 'Unknown' ); ?></td><td class="actions"><a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_unblock_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_unblock_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #d63638;">Unblock</a> | <a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_allowlist_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_allowlist_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #00a32a;">Allowlist</a></td></tr>
+                    <?php else : $current_request_uri = isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : ''; foreach ( $items as $ip => $entry ) : $ip = (string) $ip; $firewall = $core->is_firewall_enforced( $ip ); $actionable = $actionable || ! $firewall; ?>
+                        <tr><td><?php if ( ! $firewall ) : ?><input type="checkbox" name="ips[]" value="<?php echo esc_attr( $ip ); ?>"><?php endif; ?></td><td class="ip"><?php echo esc_html( $ip ); ?></td><td><?php echo esc_html( implode( ', ', $entry['sources'] ) ); ?></td><td><?php echo esc_html( $entry['timestamp'] > 0 ? ( wp_date( 'Y-m-d H:i:s', $entry['timestamp'] ) ?: 'Unknown' ) : 'Unknown' ); ?></td><td class="actions"><?php if ( $firewall ) : ?><span class="witen-firewall-held"><?php esc_html_e( 'Held by Warden', 'witen-blocker' ); ?></span><?php else : ?><a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_unblock_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_unblock_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #d63638;">Unblock</a> | <a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=witen_allowlist_ip&ip=' . urlencode( $ip ) . '&redirect=' . urlencode( $current_request_uri ) ), 'witen_allowlist_ip_' . $ip, '_witen_nonce' ) ); ?>" style="color: #00a32a;">Allowlist</a><?php endif; ?></td></tr>
                     <?php endforeach; endif; ?></tbody></table>
-                    <div style="margin-top: 10px; display: flex; gap: 10px;"><select name="bulk_action" style="width: 200px;"><option value="">Bulk Actions</option><option value="unblock">Remove Selected</option><option value="allowlist">Allowlist Selected</option></select><button type="submit" class="button"><?php esc_html_e( 'Apply', 'witen-blocker' ); ?></button></div>
+                    <?php if ( $actionable ) : ?><div style="margin-top: 10px; display: flex; gap: 10px;"><select name="bulk_action" style="width: 200px;"><option value="">Bulk Actions</option><option value="unblock">Remove Selected</option><?php if ( ! $warden ) : ?><option value="allowlist">Allowlist Selected</option><?php endif; ?></select><button type="submit" class="button"><?php esc_html_e( 'Apply', 'witen-blocker' ); ?></button></div><?php endif; ?>
                 </form>
                 <?php if ( $pages > 1 ) : ?><div style="margin-top: 16px;"><?php for ( $i = 1; $i <= $pages; $i++ ) : ?><a class="button <?php echo esc_attr( $i === $page ? 'button-primary' : '' ); ?>" href="?page=<?php echo esc_attr( self::MENU_SLUG . '-blocked' ); ?>&paged=<?php echo (int) $i; ?><?php echo $search !== '' ? '&s=' . rawurlencode( $search ) : ''; ?>"><?php echo (int) $i; ?></a><?php endfor; ?></div><?php endif; ?>
             </div></div>
+        <?php
+    }
+
+    /**
+     * Explain where blocks live when Warden enforces them, and how to lift each kind on the
+     * server. WordPress reports to Warden but can never lift a firewall block.
+     */
+    private function render_warden_firewall_note( Witen_Core $core ): void {
+        $lockout = human_time_diff( 0, $core->get_effective_login_ban_sec() );
+        ?>
+        <div class="witen-card witen-warden-note" id="witen-warden-note">
+            <h2><?php esc_html_e( 'Warden blocks at the firewall', 'witen-blocker' ); ?></h2>
+            <p><?php esc_html_e( 'Warden runs on this server and stops blocked addresses at the firewall, before a request ever reaches WordPress. That covers the Witen blocklist below and every sign-in lockout.', 'witen-blocker' ); ?></p>
+            <p><?php esc_html_e( 'WordPress reports to Warden, but it can never lift a firewall block. That is deliberate: a hijacked admin account or plugin cannot open your server back up. So this page has no Unblock button for those addresses. You lift them on the server instead.', 'witen-blocker' ); ?></p>
+            <h3><?php esc_html_e( 'To let an address back in', 'witen-blocker' ); ?></h3>
+            <ul class="witen-warden-steps">
+                <li><strong><?php esc_html_e( 'Locked out after failed sign-ins:', 'witen-blocker' ); ?></strong> <code>sudo warden unban 203.0.113.7</code><br><?php
+                    /* translators: %s: longest lockout length, such as "1 hour". */
+                    echo esc_html( sprintf( __( 'Lockouts also end on their own, within %s.', 'witen-blocker' ), $lockout ) ); ?></li>
+                <li><strong><?php esc_html_e( 'On the Witen blocklist:', 'witen-blocker' ); ?></strong> <?php esc_html_e( 'add the address to never_block in /etc/witen/warden.toml, then run', 'witen-blocker' ); ?> <code>sudo warden reload</code><br><?php esc_html_e( 'Warden lets it through at the next blocklist refresh, within five minutes by default. Unbanning a blocklist address does not stick, because the next refresh restores it.', 'witen-blocker' ); ?></li>
+                <li><strong><?php esc_html_e( 'Blocked by hand on this page:', 'witen-blocker' ); ?></strong> <?php esc_html_e( 'use Unblock in the list below. WordPress placed that block, so WordPress can lift it.', 'witen-blocker' ); ?></li>
+            </ul>
+            <p class="description"><?php esc_html_e( 'Sign-in lockouts live only in Warden, so they never appear in this list. To see everything the firewall is stopping, run', 'witen-blocker' ); ?> <code>sudo warden blocked</code></p>
+        </div>
         <?php
     }
 
@@ -1087,6 +1137,7 @@ class Witen_Admin {
         ?>
         <div class="wrap witen-wrap"><h1><?php esc_html_e( 'Allowlist', 'witen-blocker' ); ?></h1><?php $this->render_firewall_navigation(); $this->render_notice(); ?>
             <div class="witen-card"><h2><?php esc_html_e( 'Add to Allowlist', 'witen-blocker' ); ?></h2><p class="description"><?php esc_html_e( 'Only IPs you add appear here. These user-managed IPs bypass all blocking checks; collector-managed known-bot policy is configured separately.', 'witen-blocker' ); ?></p>
+                <?php if ( $core->is_using_socket() ) : ?><p class="description witen-warden-allowlist"><?php esc_html_e( 'Allowlisted addresses are never locked out for failed sign-ins and pass every WordPress check. Warden\'s firewall keeps its own exceptions: if an address is on the Witen blocklist, also add it to never_block in /etc/witen/warden.toml and run', 'witen-blocker' ); ?> <code>sudo warden reload</code></p><?php endif; ?>
                 <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: flex; gap: 10px; align-items: flex-end;">
                     <?php wp_nonce_field( 'witen_allowlist_ip', '_witen_nonce' ); ?><input type="hidden" name="action" value="witen_allowlist_ip">
                     <div><input type="text" name="ip" placeholder="IP address" required pattern="[0-9a-fA-F:.\/]+" style="width: 250px;"></div>
@@ -1728,7 +1779,21 @@ class Witen_Admin {
     /**
      * @return void
      */
-    public function handle_save_advanced() {
+    public function handle_save_spam_settings(): void {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_save_spam_settings', '_witen_nonce' );
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- exact string comparison; no text is persisted.
+        $enabled = isset( $_POST['shared_spam_enabled'] ) && is_string( $_POST['shared_spam_enabled'] ) && wp_unslash( $_POST['shared_spam_enabled'] ) === '1';
+        update_option( 'witen_shared_spam_enabled', $enabled, false );
+        delete_transient( 'witen_spam_refresh_attempt' );
+        set_transient( 'witen_admin_notice', [ 'success', 'Comment protection saved.' ], 30 );
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings#witen-comment-protection' ) );
+        exit;
+    }
+
+    public function handle_save_advanced(): void {
         if ( ! Witen_Network_Policy::can_manage_shared_files() ) { wp_die( 'Only a network administrator on the main site can manage shared server settings.' ); }
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
@@ -1869,7 +1934,11 @@ class Witen_Admin {
                 <div class="notice notice-warning inline">
                     <p><strong><?php esc_html_e( 'Check your reverse proxy configuration', 'witen-blocker' ); ?></strong></p>
                     <p><?php esc_html_e( 'Forwarded headers are present, but no trusted client address was verified. Witen is using the connection address:', 'witen-blocker' ); ?> <code><?php echo esc_html( $result->ip ); ?></code>.</p>
+                    <?php if ( $result->isEnforceable() ) : ?>
+                    <p><?php esc_html_e( 'This is a public address, so Witen treats it as a visitor and bans it after repeated failed logins. If it is your proxy, add it above now, or one visitor can lock out everyone behind it. Do not trust headers from arbitrary visitors.', 'witen-blocker' ); ?></p>
+                    <?php else : ?>
                     <p><?php esc_html_e( 'If this is your proxy address, add it above. Until then, failed logins through it are recorded but never banned, so one visitor cannot lock out everyone behind the proxy. Do not trust headers from arbitrary visitors.', 'witen-blocker' ); ?></p>
+                    <?php endif; ?>
                 </div>
                 <?php endif; ?>
             </div>

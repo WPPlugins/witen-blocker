@@ -4,7 +4,7 @@
 
 namespace Composer\Autoload;
 
-class ComposerStaticInit3805c346616e71ee66c69b368b4a57a3
+class ComposerStaticInit0c1e492d25afc4ccf08f053f6b45ed16
 {
     public static $files = array (
         'd8f5087e66b63a509609423fd27d4bc2' => __DIR__ . '/..' . '/witen/witen-php/src/Transport/HttpResponseHeaders.php',
@@ -64,6 +64,7 @@ class ComposerStaticInit3805c346616e71ee66c69b368b4a57a3
         'Witen\\Security\\ProxyRangeSource' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ProxyRangeSource.php',
         'Witen\\Security\\QuarantineManager' => __DIR__ . '/..' . '/witen/witen-php/src/Security/QuarantineManager.php',
         'Witen\\Security\\RequestClassifier' => __DIR__ . '/..' . '/witen/witen-php/src/Security/RequestClassifier.php',
+        'Witen\\Security\\SpamBlocklist' => __DIR__ . '/..' . '/witen/witen-php/src/Security/SpamBlocklist.php',
         'Witen\\Security\\ThreatNetworkCatalog' => __DIR__ . '/..' . '/witen/witen-php/src/Security/ThreatNetworkCatalog.php',
         'Witen\\Security\\TrustedProxyPolicy' => __DIR__ . '/..' . '/witen/witen-php/src/Security/TrustedProxyPolicy.php',
         'Witen\\SensorCredential' => __DIR__ . '/..' . '/witen/witen-php/src/SensorCredential.php',
@@ -81,9 +82,9 @@ class ComposerStaticInit3805c346616e71ee66c69b368b4a57a3
     public static function getInitializer(ClassLoader $loader)
     {
         return \Closure::bind(function () use ($loader) {
-            $loader->prefixLengthsPsr4 = ComposerStaticInit3805c346616e71ee66c69b368b4a57a3::$prefixLengthsPsr4;
-            $loader->prefixDirsPsr4 = ComposerStaticInit3805c346616e71ee66c69b368b4a57a3::$prefixDirsPsr4;
-            $loader->classMap = ComposerStaticInit3805c346616e71ee66c69b368b4a57a3::$classMap;
+            $loader->prefixLengthsPsr4 = ComposerStaticInit0c1e492d25afc4ccf08f053f6b45ed16::$prefixLengthsPsr4;
+            $loader->prefixDirsPsr4 = ComposerStaticInit0c1e492d25afc4ccf08f053f6b45ed16::$prefixDirsPsr4;
+            $loader->classMap = ComposerStaticInit0c1e492d25afc4ccf08f053f6b45ed16::$classMap;
 
         }, null, ClassLoader::class);
     }

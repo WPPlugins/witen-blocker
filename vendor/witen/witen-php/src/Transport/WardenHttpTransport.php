@@ -54,9 +54,11 @@ class WardenHttpTransport extends HttpTransport
             $path = '/v1/events';
         } elseif ($method === 'GET' && preg_match('#^/api/v1/blocklist(?:/[a-z]+)?$#', $path)) {
             $path = '/v1/blocklist';
+        } elseif ($method === 'GET' && $path === '/api/v1/spam-blocklist') {
+            $path = '/v1/spam-blocklist';
         }
         $allowed = [
-            'GET /v1/blocklist', 'GET /v1/capabilities', 'GET /health',
+            'GET /v1/blocklist', 'GET /v1/spam-blocklist', 'GET /v1/capabilities', 'GET /health',
             'POST /v1/events', 'POST /v1/check', 'GET /v1/receipts', 'POST /v1/receipts',
         ];
         if (!in_array($method . ' ' . $path, $allowed, true)) {

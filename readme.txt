@@ -4,7 +4,7 @@ Tags: ai crawlers, gptbot, bot blocker, limit login attempts, ip blocklist
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.51
+Stable tag: 0.6.52
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -33,6 +33,8 @@ Template traversal and comment exploit requests are refused before they reach th
 = Stop comment spam without a spam service =
 
 A hidden field and a timing check catch bots. No comment text ever leaves your site.
+
+Connected sites can also use a separate shared spammer list for comments. Repeated honeypot detections from different sensors and customer licenses can contribute addresses to this list. Timing checks and hits on the shared list do not contribute new shared reputation. Comments marked as spam remain in the Spam folder for review. This protection does not create login or site-wide blocks; you can turn it off in **Witen > Settings**.
 
 = Catch unexpected file changes =
 
@@ -81,7 +83,7 @@ Yes. If both plugins handle two-factor, login limits, bot rules, or .htaccess, t
 
 = How do I change login limits or recover from a lockout? =
 
-Open **Witen > Login > Login lockout** to set the failure window, failure count, and ban duration. Defaults are 5 failures in 5 minutes and a 1-hour ban. Saved settings override `WITEN_LOGIN_WINDOW_SEC`, `WITEN_LOGIN_MAX_FAILURES`, and `WITEN_LOGIN_BAN_SEC` in wp-config.php.
+Open **Witen > Login > Login lockout** to set the failure window, failure count, and ban duration. Defaults are 5 failures in 5 minutes and a 1-hour ban. Saved settings override `WITEN_LOGIN_WINDOW_SEC`, `WITEN_LOGIN_MAX_FAILURES`, and `WITEN_LOGIN_BAN_SEC` in wp-config.php. Every failure from an address counts toward its ban. Signing in clears only the failures against your own account and never lifts a ban.
 
 Keep your 2FA recovery codes. If you lock yourself out, wait for the ban to expire or follow the [recovery guide](https://www.witenlabs.com/docs/lockout), which covers WP-CLI and SFTP. Deactivating the plugin leaves existing .htaccess and Warden firewall rules in place; the guide shows how to remove them.
 
@@ -149,6 +151,16 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 
 == Changelog ==
 
+= 0.6.52 =
+* Check comments on connected sites against a separate shared spammer list. An address joins it only after honeypot detections from different customer licenses and sensors. Matching comments go to the Spam folder for review and never block pages or logins. Turn it off in Settings.
+* Report why a stored comment was marked as spam: honeypot, timing, or the shared list. Comment text and email addresses are never sent.
+* Never ban an unlisted reverse proxy on a private network. Failed logins through it are still recorded and counted. Trusted proxies now says plainly when a public address that sends forwarding headers can be banned.
+* Record a correct password still waiting for its two-factor code in the audit log. It never counts as a failed login, never resets the failure count, and never lifts a ban.
+* Count each failed login against the account it tried. Signing in clears only that account's failures, so a valid password for one account cannot reset the count against another. Failed logins recorded before the update keep counting.
+* With a local Warden, show which blocks live in the server firewall. WordPress cannot lift those, so the blocklist no longer offers Unblock for them, and a new note gives the exact server command for each kind of block.
+* Never ask a local Warden to lock out an allowlisted address after failed logins.
+* Bundle Witen SDK 1.7.
+
 = 0.6.51 =
 * Enter your password and optional authenticator or recovery code together on the login form. A valid password awaiting a two-factor code no longer generates failure reports, audit entries, or login lockouts.
 * Show the authenticator QR code, secret, and eight recovery codes during setup. Enable two-factor authentication only after confirming a working authenticator code and saving the recovery codes.
@@ -177,5 +189,5 @@ See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
 
-= 0.6.51 =
-Set up 2FA in your profile, save recovery codes, and confirm your authenticator. Existing 2FA settings stay intact. Review Trusted proxies in Settings: headers are trusted only from published CDN ranges or proxies you list. Add your proxy's addresses if you relied on X-Real-IP.
+= 0.6.52 =
+Connected sites now check comments against a shared spammer list; turn it off in Settings. Failed logins count against the account they tried, and signing in clears only that account's failures. Settings, 2FA, and connection details are preserved.

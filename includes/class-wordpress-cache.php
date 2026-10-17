@@ -93,6 +93,11 @@ final class Witen_WordPress_Cache extends \Witen\Cache\FileCache {
     }
 
     public function set( string $key, string $value ): bool {
+        return $this->withLock( 'response-inventory', fn (): bool => $this->set_entry( $key, $value ), false ) === true;
+    }
+
+    private function set_entry( string $key, string $value ): bool {
+        $this->invalidate_inventory_cache();
         $cache = get_option( self::OPTION, [] );
         $cache = is_array( $cache ) && ( $cache['scope'] ?? '' ) === $this->scope ? $cache : [];
         $entries = isset( $cache['entries'] ) && is_array( $cache['entries'] ) ? $cache['entries'] : [];
@@ -107,6 +112,11 @@ final class Witen_WordPress_Cache extends \Witen\Cache\FileCache {
     }
 
     public function delete( string $key ): bool {
+        return $this->withLock( 'response-inventory', fn (): bool => $this->delete_entry( $key ), false ) === true;
+    }
+
+    private function delete_entry( string $key ): bool {
+        $this->invalidate_inventory_cache();
         $cache = get_option( self::OPTION, [] );
         $id = hash( 'sha256', $key );
         if ( ! is_array( $cache ) || ( $cache['scope'] ?? '' ) !== $this->scope || ! isset( $cache['entries'][ $id ] ) ) {
@@ -114,6 +124,12 @@ final class Witen_WordPress_Cache extends \Witen\Cache\FileCache {
         }
         unset( $cache['entries'][ $id ] );
         return update_option( self::OPTION, $cache, false ) || get_option( self::OPTION ) === $cache;
+    }
+
+    /** An earlier read in this request may predate the worker holding the previous lease. */
+    private function invalidate_inventory_cache(): void {
+        wp_cache_delete( self::OPTION, 'options' );
+        wp_cache_delete( 'notoptions', 'options' );
     }
 
     /**
