@@ -1,5 +1,11 @@
 === Witen Blocker Changelog ===
 
+= 0.6.53 =
+* Turn on Vulnerability alerts in Settings to share your installed plugin and theme versions. Witen then lists the ones with known vulnerabilities, and the version that fixes each, on the Vulnerability Intel page. It is off until you turn it on, and only plugin and theme names and versions are sent.
+* Turning Vulnerability alerts off deletes the shared list from Witen.
+* Sites connected through a local Warden share the list through Warden 0.1.35 or later, only when package listing is turned on for the server too.
+* Bundle Witen SDK 1.8.
+
 = 0.6.52 =
 * Check comments on connected sites against a separate shared spammer list. An address joins it only after honeypot detections from different customer licenses and sensors. Matching comments go to the Spam folder for review and never block pages or logins. Turn it off in Settings.
 * Report why a stored comment was marked as spam: honeypot, timing, or the shared list. Comment text and email addresses are never sent.

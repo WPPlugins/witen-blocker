@@ -1,18 +1,18 @@
-=== Witen Blocker — AI Crawler Control, Login Lockout & 2FA ===
+=== Witen Blocker – Block AI Crawlers, Limit Login Attempts & 2FA ===
 Contributors: witenlabs
-Tags: ai crawlers, gptbot, bot blocker, limit login attempts, ip blocklist
+Tags: block ai crawlers, ai crawlers, gptbot, limit login attempts, bot blocker
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.52
+Stable tag: 0.6.53
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Allow or block GPTBot, ClaudeBot, and every other AI crawler, one by one. Lock out password guessers, add 2FA, and stop comment spam. Free.
+Block AI crawlers like GPTBot and ClaudeBot, one by one. Lock out password guessers, add 2FA, and stop comment spam. No account needed.
 
 == Description ==
 
-You decide who gets into your WordPress site. Choose which AI crawlers can read your content, lock out bots guessing your password, and stop comment spam. Protection starts the moment you activate it, with no account and no setup wizard.
+Witen Blocker blocks or allows AI crawlers one by one, so you decide which ones can read your content. It also locks out bots guessing your password, adds two-factor sign-in, and stops comment spam. Protection starts the moment you activate it, with no account and no setup wizard.
 
 = Choose which AI crawlers read your site =
 
@@ -108,6 +108,7 @@ Connected features use `https://collector.witenlabs.com`. Enrollment exchanges y
 Background sync sends events and site details (listed below) and retrieves blocklists, bot identities, signed malware catalogs, Tor exit nodes, allowlists, service status, network statistics, and feed profiles. Profile changes send your selection and site identifier; IP lookups send the queried address. Block reports include the IP, rule, outcome, request context, and site identifier.
 
 * **Malware samples:** off by default. Setting `WITEN_SEND_MALWARE_SAMPLES` to boolean `true` in `wp-config.php` permits file-content uploads. Scans do not require them.
+* **Plugin and theme versions:** off by default. Enabling vulnerability alerts sends each installed plugin and theme folder name, version, and active state, which Witen matches against known vulnerabilities. Turning the setting off deletes the list Witen holds. On sites connected through Warden, Warden sends the list, with the WordPress and PHP versions, only when package listing is also turned on for the server.
 * **Off-site .htaccess backups:** off by default. Enabling them permits encrypted file uploads, with checksum and size, and dashboard-requested restores. Witen can decrypt the files and keeps 10 versions. Restores validate content, make a local backup, and report results. Disabling the option stops uploads and remote restores; local backups remain available.
 
 [Witen terms](https://witenlabs.com/terms) | [Witen privacy policy](https://witenlabs.com/privacy)
@@ -151,6 +152,12 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 
 == Changelog ==
 
+= 0.6.53 =
+* Turn on Vulnerability alerts in Settings to share your installed plugin and theme versions. Witen then lists the ones with known vulnerabilities, and the version that fixes each, on the Vulnerability Intel page. It is off until you turn it on, and only plugin and theme names and versions are sent.
+* Turning Vulnerability alerts off deletes the shared list from Witen.
+* Sites connected through a local Warden share the list through Warden 0.1.35 or later, only when package listing is turned on for the server too.
+* Bundle Witen SDK 1.8.
+
 = 0.6.52 =
 * Check comments on connected sites against a separate shared spammer list. An address joins it only after honeypot detections from different customer licenses and sensors. Matching comments go to the Spam folder for review and never block pages or logins. Turn it off in Settings.
 * Report why a stored comment was marked as spam: honeypot, timing, or the shared list. Comment text and email addresses are never sent.
@@ -161,33 +168,12 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 * Never ask a local Warden to lock out an allowlisted address after failed logins.
 * Bundle Witen SDK 1.7.
 
-= 0.6.51 =
-* Enter your password and optional authenticator or recovery code together on the login form. A valid password awaiting a two-factor code no longer generates failure reports, audit entries, or login lockouts.
-* Show the authenticator QR code, secret, and eight recovery codes during setup. Enable two-factor authentication only after confirming a working authenticator code and saving the recovery codes.
-* Require your current password and an authenticator or recovery code before disabling two-factor authentication, revealing its secret, or generating new recovery codes. Administrators must verify their own identity before resetting another user.
-* Stop bundled background queue dispatch during deactivation and uninstall, before plugin files are removed.
-* Open the Spam folder from the dashboard count and explain that it records comments Witen marked over time.
-* Resolve visitor addresses through Witen SDK 1.6. Cloudflare edges that arrive as IPv4-mapped IPv6 addresses are no longer counted or banned as visitors.
-* Never ban CDN edge addresses or send them for enforcement. Failed logins through an edge are still recorded.
-* Attribute Cloudflare Worker traffic to its Worker zone, so one Worker cannot get a shared Cloudflare address banned.
-* Report spoofed client-IP headers by header name only. Header values are never sent.
-* Replace the setting that trusted proxy headers from any sender with Trusted proxies in Settings. Visitor headers are read only from published CDN ranges or proxies you list. Existing setups migrate on upgrade, and a notice asks for your proxy's addresses when one is needed.
-* Name your own Cloudflare Worker zones, so requests from your Workers keep the real visitor address.
-
-= 0.6.50 =
-* Allow Starter and Growth plans to select global and SSH threat feeds consistently in settings and service synchronization.
-* Keep hidden Firewall pages accessible through WordPress's native authorization checks.
-* Group controls into Dashboard, Firewall, Login, Scan, and Settings while keeping existing page links working.
-* Guide first-time activations to local protection and optional setup, with connection details in expandable diagnostics.
-* Show the two-factor field only after password verification for accounts using it. Passwords are never retained between attempts.
-* Translate more admin labels and show unscanned file integrity accurately.
-* Make login limits editable on production sites and apply wp-config.php login constants consistently.
-* Show active local protection and bundled bot identities without requiring an account.
-* Add Settings and recovery links, a deactivation warning, and a warning for unverified proxy addresses.
-
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
+
+= 0.6.53 =
+Turn on Vulnerability alerts in Settings to see which installed plugins and themes have known vulnerabilities. It is off until you turn it on. Settings, 2FA, and connection details are preserved.
 
 = 0.6.52 =
 Connected sites now check comments against a shared spammer list; turn it off in Settings. Failed logins count against the account they tried, and signing in clears only that account's failures. Settings, 2FA, and connection details are preserved.

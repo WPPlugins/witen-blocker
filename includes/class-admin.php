@@ -33,6 +33,7 @@ class Witen_Admin {
         add_action( 'admin_post_witen_bulk_action', [ $this, 'handle_bulk_action' ] );
         add_action( 'admin_post_witen_save_settings', [ $this, 'handle_save_settings' ] );
         add_action( 'admin_post_witen_save_spam_settings', [ $this, 'handle_save_spam_settings' ] );
+        add_action( 'admin_post_witen_save_inventory_settings', [ $this, 'handle_save_inventory_settings' ] );
         add_action( 'admin_post_witen_save_login_limits', [ $this, 'handle_save_login_limits' ] );
         add_filter( 'plugin_action_links', [ $this, 'plugin_action_links' ], 10, 2 );
         add_filter( 'plugin_row_meta', [ $this, 'plugin_row_meta' ], 10, 2 );
@@ -936,6 +937,40 @@ class Witen_Admin {
                 </form>
             </div>
 
+            <div class="witen-card" id="witen-vulnerability-alerts">
+                <h2><?php esc_html_e( 'Vulnerability alerts', 'witen-blocker' ); ?></h2>
+                <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                    <?php wp_nonce_field( 'witen_save_inventory_settings', '_witen_nonce' ); ?>
+                    <input type="hidden" name="action" value="witen_save_inventory_settings">
+                    <label><input type="checkbox" name="share_inventory" value="1" <?php checked( $core->inventory_sharing_enabled() ); ?>> <?php esc_html_e( 'Share installed plugin and theme versions so Witen can warn you about vulnerable ones.', 'witen-blocker' ); ?></label>
+                    <p class="description"><?php esc_html_e( 'Witen receives each installed plugin and theme folder name, its version, and whether it is active. No file contents, settings, or user data are sent. Witen matches the list against known vulnerabilities and shows affected ones on the Vulnerability Intel page of your Witen dashboard. If this site connects through Warden, Warden sends the list, along with the WordPress and PHP versions, only when package listing is turned on for the server too. Turning this off deletes the list Witen holds for this site.', 'witen-blocker' ); ?></p>
+                    <?php $inventory = $core->inventory_status(); ?>
+                    <p><?php if ( defined( 'WITEN_NO_TELEMETRY' ) && WITEN_NO_TELEMETRY ) {
+                        esc_html_e( 'Off: WITEN_NO_TELEMETRY is set for this site.', 'witen-blocker' );
+                    } elseif ( $inventory['status'] === 'unavailable' && $core->inventory_sharing_enabled() ) {
+                        esc_html_e( 'Waiting for a Witen connection. Connect this site to Witen first.', 'witen-blocker' );
+                    } elseif ( $inventory['status'] === 'warden_off' && ( $core->inventory_sharing_enabled() || $inventory['shared'] ) ) {
+                        esc_html_e( 'Package listing is turned off in Warden on this server. Ask the server operator to set [inventory] enabled = true in warden.toml and restart Warden. Witen Blocker checks again daily.', 'witen-blocker' );
+                    } elseif ( $inventory['status'] === 'warden_outdated' && ( $core->inventory_sharing_enabled() || $inventory['shared'] ) ) {
+                        esc_html_e( 'Warden on this server cannot forward this list. It needs Warden 0.1.35 or later. Witen Blocker checks again daily.', 'witen-blocker' );
+                    } elseif ( $inventory['status'] === 'ok' ) {
+                        /* translators: 1: Plugins shared, 2: Themes shared, 3: Date and time of the last report. */
+                        printf( esc_html__( 'Last shared %3$s: %1$d plugins and %2$d themes.', 'witen-blocker' ), (int) $inventory['plugins'], (int) $inventory['themes'], esc_html( wp_date( 'Y-m-d H:i', $inventory['reported_at'] ) ?: 'recently' ) );
+                    } elseif ( $inventory['status'] === 'unsupported' ) {
+                        esc_html_e( 'The Witen collector does not accept this list yet. Witen Blocker tries again daily.', 'witen-blocker' );
+                    } elseif ( $inventory['status'] === 'failed' ) {
+                        esc_html_e( 'The last attempt failed. Witen Blocker tries again within an hour.', 'witen-blocker' );
+                    } elseif ( $core->inventory_sharing_enabled() ) {
+                        esc_html_e( 'The first list is sent during the next background run.', 'witen-blocker' );
+                    } elseif ( $inventory['shared'] ) {
+                        esc_html_e( 'Deleting the shared list during the next background run.', 'witen-blocker' );
+                    } else {
+                        esc_html_e( 'Off. Nothing is shared.', 'witen-blocker' );
+                    } ?></p>
+                    <button type="submit" class="button"><?php esc_html_e( 'Save vulnerability alerts', 'witen-blocker' ); ?></button>
+                </form>
+            </div>
+
             <div class="witen-card" id="witen-advanced-settings">
                 <h2><?php esc_html_e( 'Advanced Settings', 'witen-blocker' ); ?></h2>
                 <p class="description"><?php esc_html_e( 'Advanced tools can make the site unavailable when used incorrectly.', 'witen-blocker' ); ?></p>
@@ -1790,6 +1825,22 @@ class Witen_Admin {
         delete_transient( 'witen_spam_refresh_attempt' );
         set_transient( 'witen_admin_notice', [ 'success', 'Comment protection saved.' ], 30 );
         wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings#witen-comment-protection' ) );
+        exit;
+    }
+
+    /**
+     * @return void
+     */
+    public function handle_save_inventory_settings(): void {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_save_inventory_settings', '_witen_nonce' );
+        // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- exact string comparison; no text is persisted.
+        $enabled = isset( $_POST['share_inventory'] ) && is_string( $_POST['share_inventory'] ) && wp_unslash( $_POST['share_inventory'] ) === '1';
+        Witen_Core::get_instance()->set_inventory_sharing( $enabled );
+        set_transient( 'witen_admin_notice', [ 'success', $enabled ? 'Vulnerability alerts on. Plugin and theme versions are shared during the next background run.' : 'Vulnerability alerts off. Witen deletes the shared list during the next background run.' ], 30 );
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings#witen-vulnerability-alerts' ) );
         exit;
     }
 

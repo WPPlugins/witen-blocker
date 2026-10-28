@@ -283,6 +283,14 @@ class SocketTransport implements TransportInterface, ResponseMetadata
         if ($method === 'GET' && $path === '/api/v1/spam-blocklist') {
             return '/v1/spam-blocklist';
         }
+        // Warden forwards these only when its operator turned package
+        // listing on ([inventory] enabled); otherwise it answers 403.
+        if ($method === 'POST' && $path === '/api/v1/inventory') {
+            return '/v1/inventory';
+        }
+        if ($method === 'POST' && $path === '/api/v1/customer-plugins') {
+            return '/v1/customer-plugins';
+        }
         // Only the non-administrative plugin contract is reachable through
         // this transport. Do not turn arbitrary native paths into a confused
         // deputy for Warden's administration socket.

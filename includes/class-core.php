@@ -131,7 +131,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.52';
+	const PLUGIN_VERSION     = '0.6.53';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     /** Longest lockout Warden accepts from a WordPress caller (see Witen_Event_Normalizer). */
@@ -141,6 +141,13 @@ class Witen_Core {
     const BACKGROUND_INTERVAL = 5 * MINUTE_IN_SECONDS;
     const BACKGROUND_SCHEDULE_VERSION = 'five-minute-v1';
     const BACKGROUND_HEARTBEAT = 'witen_background_heartbeat';
+    const INVENTORY_OPTION = 'witen_share_inventory';
+    const INVENTORY_STATE_OPTION = 'witen_inventory_state';
+    const INVENTORY_DIRTY_OPTION = 'witen_inventory_dirty';
+    const INVENTORY_REPORTED_TRANSIENT = 'witen_inventory_reported';
+    const INVENTORY_RETRY_TRANSIENT = 'witen_inventory_retry';
+    const INVENTORY_DEBOUNCE_SEC = 60;
+    const VERSION_REPORTED_TRANSIENT = 'witen_version_reported_v2';
     // WP-Cron is traffic driven. Shared-hosting sites can legitimately go
     // longer than two schedule intervals without a request, so do not report
     // a disconnection while the Collector still sees regular heartbeats.
@@ -242,6 +249,8 @@ class Witen_Core {
 		add_action( 'deactivated_plugin', [ $this, 'on_plugin_deactivated' ], 10, 2 );
 		add_action( 'switch_theme', [ $this, 'on_theme_switched' ], 10, 1 );
 		add_action( 'upgrader_process_complete', [ $this, 'on_update_completed' ], 10, 2 );
+		add_action( 'deleted_plugin', [ $this, 'on_inventory_changed' ], 10, 0 );
+		add_action( 'deleted_theme', [ $this, 'on_inventory_changed' ], 10, 0 );
 
 		// --- Spam prevention (honeypot + JS timestamp challenge) ---
 		// Works regardless of transport. Honeypot/JS fields are injected
@@ -694,8 +703,15 @@ class Witen_Core {
             return;
         }
 
-        $transient_key = 'witen_version_reported_v2';
+        $transient_key = self::VERSION_REPORTED_TRANSIENT;
         if ( get_transient( $transient_key ) ) {
+            return;
+        }
+        // Through Warden, version reports are package listing like the
+        // plugin and theme lists: both this site's sharing setting and the
+        // server's [inventory] switch must be on.
+        if ( $this->using_socket && ( ! $this->inventory_sharing_enabled() || $this->warden_inventory_forwarding() !== 'on' ) ) {
+            set_transient( $transient_key, time(), DAY_IN_SECONDS );
             return;
         }
 
@@ -716,6 +732,305 @@ class Witen_Core {
 
         // Re-report every 24 hours to pick up version changes.
         set_transient( $transient_key, time(), DAY_IN_SECONDS );
+    }
+
+    public function inventory_sharing_enabled(): bool {
+        return (bool) get_option( self::INVENTORY_OPTION, false );
+    }
+
+    /**
+     * Records the operator's choice. Network I/O stays in background
+     * maintenance: enabling asks for a report on the next run, disabling
+     * leaves the pending clear to the same run.
+     */
+    public function set_inventory_sharing( bool $enabled ): void {
+        update_option( self::INVENTORY_OPTION, $enabled, false );
+        delete_transient( self::INVENTORY_RETRY_TRANSIENT );
+        delete_transient( self::INVENTORY_REPORTED_TRANSIENT );
+        delete_transient( self::VERSION_REPORTED_TRANSIENT );
+        if ( $enabled ) {
+            update_option( self::INVENTORY_DIRTY_OPTION, 0, false );
+        } else {
+            delete_option( self::INVENTORY_DIRTY_OPTION );
+        }
+    }
+
+    /**
+     * Plugin and theme changes ask for a fresh report. The background run
+     * waits INVENTORY_DEBOUNCE_SEC after the last change so bulk updates
+     * produce one report.
+     *
+     * @param mixed ...$unused Hook arguments.
+     */
+    public function on_inventory_changed( ...$unused ): void {
+        if ( $this->inventory_sharing_enabled() ) {
+            update_option( self::INVENTORY_DIRTY_OPTION, time(), false );
+        }
+    }
+
+    /**
+     * @return array{shared: bool, status: string, reported_at: int, plugins: int, themes: int, skipped: int}
+     */
+    public function inventory_status(): array {
+        $state = get_option( self::INVENTORY_STATE_OPTION, [] );
+        $state = is_array( $state ) ? $state : [];
+        return [
+            'shared'      => ( $state['shared'] ?? false ) === true,
+            'status'      => is_string( $state['status'] ?? null ) ? $state['status'] : 'never',
+            'reported_at' => is_int( $state['reported_at'] ?? null ) ? $state['reported_at'] : 0,
+            'plugins'     => is_int( $state['plugins'] ?? null ) ? $state['plugins'] : 0,
+            'themes'      => is_int( $state['themes'] ?? null ) ? $state['themes'] : 0,
+            'skipped'     => is_int( $state['skipped'] ?? null ) ? $state['skipped'] : 0,
+        ];
+    }
+
+    /**
+     * @param array<string, bool|int|string> $changes
+     */
+    private function update_inventory_status( array $changes ): void {
+        update_option( self::INVENTORY_STATE_OPTION, array_merge( $this->inventory_status(), $changes ), false );
+    }
+
+    /**
+     * Shares installed plugin and theme slugs and versions when the operator
+     * opted in, and sends empty lists once after an opt-out so Witen drops
+     * the stored copy. Each report is the complete set; the collector
+     * replaces what it held for this site.
+     */
+    public function maybe_report_inventory(): void {
+        if ( ! $this->client || ( defined( 'WITEN_NO_TELEMETRY' ) && WITEN_NO_TELEMETRY ) ) {
+            return;
+        }
+        $enabled = $this->inventory_sharing_enabled();
+        $status  = $this->inventory_status();
+        if ( ! $this->using_socket && $this->api_key === '' ) {
+            if ( $enabled && $status['status'] !== 'unavailable' ) {
+                $this->update_inventory_status( [ 'status' => 'unavailable' ] );
+            }
+            return;
+        }
+        if ( get_transient( self::INVENTORY_RETRY_TRANSIENT ) ) {
+            return;
+        }
+        // Through Warden the server operator opts in too: Warden forwards the
+        // lists only with [inventory] enabled = true. A clear after opt-out
+        // needs the same route, so it waits for forwarding as well.
+        if ( $this->using_socket && ( $enabled || $status['shared'] ) ) {
+            $forwarding = $this->warden_inventory_forwarding();
+            if ( $forwarding === 'unknown' ) {
+                set_transient( self::INVENTORY_RETRY_TRANSIENT, time(), HOUR_IN_SECONDS );
+                $this->update_inventory_status( [ 'status' => 'failed' ] );
+                return;
+            }
+            if ( $forwarding !== 'on' ) {
+                $this->note_warden_gate( $forwarding );
+                return;
+            }
+        }
+
+        if ( ! $enabled ) {
+            if ( ! $status['shared'] ) {
+                return;
+            }
+            if ( $this->send_inventory( [], [] ) ) {
+                $this->update_inventory_status( [ 'shared' => false, 'status' => 'cleared', 'reported_at' => time(), 'plugins' => 0, 'themes' => 0, 'skipped' => 0 ] );
+            }
+            return;
+        }
+
+        $dirty = get_option( self::INVENTORY_DIRTY_OPTION, false );
+        $changed = is_int( $dirty ) && time() - $dirty >= self::INVENTORY_DEBOUNCE_SEC;
+        if ( ! $changed && get_transient( self::INVENTORY_REPORTED_TRANSIENT ) ) {
+            return;
+        }
+        if ( is_int( $dirty ) && ! $changed ) {
+            return;
+        }
+
+        [ $plugins, $plugins_skipped ] = $this->collect_plugin_inventory();
+        [ $themes, $themes_skipped ]   = $this->collect_theme_inventory();
+        // Recorded before sending: a report whose response is lost may still
+        // have been stored, so a later opt-out must still clear it.
+        $this->update_inventory_status( [ 'shared' => true ] );
+        if ( ! $this->send_inventory( $plugins, $themes ) ) {
+            return;
+        }
+        set_transient( self::INVENTORY_REPORTED_TRANSIENT, time(), DAY_IN_SECONDS );
+        if ( get_option( self::INVENTORY_DIRTY_OPTION, false ) === $dirty ) {
+            delete_option( self::INVENTORY_DIRTY_OPTION );
+        }
+        $this->update_inventory_status( [
+            'status'      => 'ok',
+            'reported_at' => time(),
+            'plugins'     => count( $plugins ),
+            'themes'      => count( $themes ),
+            'skipped'     => $plugins_skipped + $themes_skipped,
+        ] );
+    }
+
+    /**
+     * @param list<array{name: string, version: string, active: bool}> $plugins
+     * @param list<array{name: string, version: string, active: bool}> $themes
+     */
+    private function send_inventory( array $plugins, array $themes ): bool {
+        if ( ! $this->client ) {
+            return false;
+        }
+        $sensor_id = $this->get_reporting_sensor_id();
+        $sent = $this->client->reportInventory( 'wordpress-plugin', $plugins, $sensor_id )
+            && $this->client->reportInventory( 'wordpress-theme', $themes, $sensor_id );
+        if ( $sent ) {
+            return true;
+        }
+        $transport = $this->client->getTransport();
+        $code = method_exists( $transport, 'getLastStatusCode' ) ? $transport->getLastStatusCode() : null;
+        if ( $code === 403 && $this->using_socket ) {
+            // Warden refuses while package listing is off on the server.
+            $this->note_warden_gate( 'off' );
+            return false;
+        }
+        if ( $code === 404 ) {
+            // An older collector: try again tomorrow and note it once.
+            set_transient( self::INVENTORY_RETRY_TRANSIENT, time(), DAY_IN_SECONDS );
+            if ( $this->inventory_status()['status'] !== 'unsupported' && class_exists( 'Witen_Audit_Log' ) ) {
+                Witen_Audit_Log::log( 'inventory_unsupported', 'The collector does not accept plugin and theme versions yet; retrying daily.' );
+            }
+            $this->update_inventory_status( [ 'status' => 'unsupported' ] );
+            return false;
+        }
+        set_transient( self::INVENTORY_RETRY_TRANSIENT, time(), HOUR_IN_SECONDS );
+        $this->update_inventory_status( [ 'status' => 'failed' ] );
+        return false;
+    }
+
+    /**
+     * Whether this server's Warden forwards package lists: 'on', 'off'
+     * ([inventory] enabled = false), 'outdated' (before 0.1.35, which has no
+     * forwarding routes), or 'unknown' when Warden cannot be asked.
+     */
+    private function warden_inventory_forwarding(): string {
+        $transport = $this->client ? $this->client->getTransport() : null;
+        if ( ! is_object( $transport ) || ! method_exists( $transport, 'capabilities' ) ) {
+            return 'unknown';
+        }
+        $capabilities = $transport->capabilities();
+        if ( ! is_array( $capabilities ) ) {
+            return 'unknown';
+        }
+        if ( ! array_key_exists( 'inventory_forwarding', $capabilities ) ) {
+            return 'outdated';
+        }
+        return $capabilities['inventory_forwarding'] === true ? 'on' : 'off';
+    }
+
+    /**
+     * Records that Warden will not forward the lists and asks again
+     * tomorrow. The audit log notes each change of reason once.
+     */
+    private function note_warden_gate( string $forwarding ): void {
+        set_transient( self::INVENTORY_RETRY_TRANSIENT, time(), DAY_IN_SECONDS );
+        $status = $forwarding === 'outdated' ? 'warden_outdated' : 'warden_off';
+        if ( $this->inventory_status()['status'] !== $status && class_exists( 'Witen_Audit_Log' ) ) {
+            Witen_Audit_Log::log( 'inventory_' . $status, $status === 'warden_outdated'
+                ? 'Warden on this server is older than 0.1.35 and cannot forward plugin and theme versions; retrying daily.'
+                : 'Package listing is turned off in Warden on this server; retrying daily.' );
+        }
+        $this->update_inventory_status( [ 'status' => $status ] );
+    }
+
+    /**
+     * Installed plugins as slug, header version, and activation state.
+     * Entries the collector would refuse (hostile or oversized headers) are
+     * skipped and counted rather than sent or allowed to fail the report.
+     *
+     * @return array{0: list<array{name: string, version: string, active: bool}>, 1: int}
+     */
+    public function collect_plugin_inventory(): array {
+        if ( ! function_exists( 'get_plugins' ) && defined( 'ABSPATH' ) && is_readable( ABSPATH . 'wp-admin/includes/plugin.php' ) ) {
+            require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        }
+        if ( ! function_exists( 'get_plugins' ) ) {
+            return [ [], 0 ];
+        }
+        $installed = get_plugins();
+        ksort( $installed, SORT_STRING );
+        $items = [];
+        foreach ( $installed as $file => $headers ) {
+            $file = (string) $file;
+            $slug = strpos( $file, '/' ) !== false ? dirname( $file ) : (string) preg_replace( '/\.php$/D', '', basename( $file ) );
+            $version = is_array( $headers ) && is_string( $headers['Version'] ?? null ) ? trim( $headers['Version'] ) : '';
+            $active = function_exists( 'is_plugin_active' ) && is_plugin_active( $file );
+            $items[] = [ 'name' => $slug, 'version' => $version, 'active' => $active ];
+        }
+        return $this->bounded_inventory( $items );
+    }
+
+    /**
+     * Installed themes as stylesheet slug, header version, and whether the
+     * site uses it (the current theme and its parent).
+     *
+     * @return array{0: list<array{name: string, version: string, active: bool}>, 1: int}
+     */
+    public function collect_theme_inventory(): array {
+        if ( ! function_exists( 'wp_get_themes' ) ) {
+            return [ [], 0 ];
+        }
+        $current = function_exists( 'get_stylesheet' ) ? (string) get_stylesheet() : '';
+        $parent  = function_exists( 'get_template' ) ? (string) get_template() : '';
+        $installed = wp_get_themes();
+        ksort( $installed, SORT_STRING );
+        $items = [];
+        foreach ( $installed as $slug => $theme ) {
+            $slug = (string) $slug;
+            $version = is_object( $theme ) && method_exists( $theme, 'get' ) ? $theme->get( 'Version' ) : '';
+            $items[] = [
+                'name'    => $slug,
+                'version' => is_string( $version ) ? trim( $version ) : '',
+                'active'  => $slug !== '' && ( $slug === $current || $slug === $parent ),
+            ];
+        }
+        return $this->bounded_inventory( $items );
+    }
+
+    /**
+     * Keeps entries the SDK accepts, the first of any duplicate slug (an
+     * active entry wins), and at most the SDK's per-kind limit.
+     *
+     * @param list<array{name: string, version: string, active: bool}> $items
+     * @return array{0: list<array{name: string, version: string, active: bool}>, 1: int}
+     */
+    private function bounded_inventory( array $items ): array {
+        $kept = [];
+        $skipped = 0;
+        foreach ( $items as $item ) {
+            if ( \Witen\Client::inventoryBody( 'wordpress-plugin', [ $item ], null, null ) === null ) {
+                $skipped++;
+                continue;
+            }
+            if ( isset( $kept[ $item['name'] ] ) ) {
+                if ( $item['active'] && ! $kept[ $item['name'] ]['active'] ) {
+                    $kept[ $item['name'] ] = $item;
+                }
+                $skipped++;
+                continue;
+            }
+            $kept[ $item['name'] ] = $item;
+        }
+        $limit = \Witen\Client::INVENTORY_LIMITS['wordpress-plugin'];
+        $kept = array_values( $kept );
+        if ( count( $kept ) > $limit ) {
+            $skipped += count( $kept ) - $limit;
+            $kept = array_slice( $kept, 0, $limit );
+        }
+        // Keep the report under the collector's body cap: drop the tail
+        // rather than fail every attempt on a site with huge headers.
+        $sensor_id = $this->get_reporting_sensor_id();
+        while ( $kept !== [] && \Witen\Client::inventoryBody( 'wordpress-plugin', $kept, $sensor_id, null ) === null ) {
+            $drop = max( 1, intdiv( count( $kept ), 10 ) );
+            $skipped += $drop;
+            $kept = array_slice( $kept, 0, count( $kept ) - $drop );
+        }
+        return [ $kept, $skipped ];
     }
 
     // ----------------------------------------------------------------
@@ -901,6 +1216,7 @@ class Witen_Core {
         $this->refresh_features_if_due();
         $this->refresh_network_stats();
         $this->maybe_report_versions();
+        $this->maybe_report_inventory();
         $this->maybe_report_heartbeat();
         $this->maybe_sync_bot_catalog();
 		$this->maybe_sync_tor_exit_nodes();
@@ -2476,6 +2792,7 @@ class Witen_Core {
             'plugin'       => $plugin_name,
             'network_wide' => (bool) $network_wide,
         ] );
+        $this->on_inventory_changed();
     }
 
     /**
@@ -2489,6 +2806,7 @@ class Witen_Core {
             'plugin'       => $plugin_name,
             'network_wide' => (bool) $network_wide,
         ] );
+        $this->on_inventory_changed();
     }
 
     /**
@@ -2502,6 +2820,7 @@ class Witen_Core {
         Witen_Audit_Log::log( 'theme_switched', "Theme switched to: {$theme_name}", [
             'theme' => $theme_name,
         ] );
+        $this->on_inventory_changed();
     }
 
     /**
@@ -2512,6 +2831,7 @@ class Witen_Core {
     public function on_update_completed( $upgrader, $options ) {
         $type = isset( $options['type'] ) ? $options['type'] : 'unknown';
 		$this->ensure_background_schedule();
+		$this->on_inventory_changed();
 		$plugins = isset( $options['plugins'] ) && is_array( $options['plugins'] ) ? $options['plugins'] : [];
 		if ( $type === 'plugin' && in_array( 'witen-blocker/witen-blocker.php', $plugins, true ) ) {
 			// The recurring worker may legitimately wait up to five minutes after

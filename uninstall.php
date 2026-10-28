@@ -110,6 +110,9 @@ $options = [
     'witen_receipt_queue_dropped_total',
     'witen_receipt_delivery_last_failure',
     'witen_receipt_delivery_last_success',
+    'witen_share_inventory',
+    'witen_inventory_state',
+    'witen_inventory_dirty',
 ];
 
 $transients = [
@@ -129,6 +132,8 @@ $transients = [
     'witen_sync_lock',
     'witen_bot_catalog_sync_lock',
     'witen_reporter_heartbeat',
+    'witen_inventory_reported',
+    'witen_inventory_retry',
 ];
 
 // Options, transients, cron and audit tables all belong to individual sites.

@@ -1072,6 +1072,168 @@ class Client
         return true;
     }
 
+    /** Maximum items per inventory kind, matching the collector's limits. */
+    public const INVENTORY_LIMITS = [
+        'wordpress-plugin' => 5000,
+        'wordpress-theme'  => 5000,
+        'os-package'       => 20000,
+    ];
+
+    /**
+     * Largest uncompressed inventory body the collector accepts. The SDK
+     * transports send JSON as is; only zstd-compressed requests (as Warden
+     * sends) may be larger.
+     */
+    public const INVENTORY_MAX_BODY_BYTES = 1024 * 1024;
+
+    private const INVENTORY_PLATFORM_FIELDS = ['id', 'id_like', 'version_id', 'version_codename'];
+
+    /**
+     * Replace the complete installed-software inventory of one kind for this
+     * sensor. The collector swaps the stored set atomically; an empty $items
+     * list clears it, which is what an integration sends when its operator
+     * opts out.
+     *
+     * Items carry `name` and `version`, plus `active` (bool) for WordPress
+     * kinds, or `source` and `arch` for os-package. $platform holds the raw
+     * /etc/os-release fields and is required for os-package only; other
+     * kinds send no platform field.
+     *
+     * Invalid input is refused before any request: the method returns false
+     * and getLastError() names the problem. Nothing is truncated or repaired.
+     *
+     * @param list<array<string, mixed>> $items
+     * @param array<string, string>|null $platform
+     */
+    public function reportInventory(string $kind, array $items, ?string $sensorId = null, ?array $platform = null): bool
+    {
+        $this->clientLastError = null;
+        $body = self::inventoryBody($kind, $items, $sensorId, $platform, $error);
+        if ($body === null) {
+            $this->clientLastError = $error;
+            return false;
+        }
+        return $this->transport->request('POST', '/api/v1/inventory', $body) !== false;
+    }
+
+    /**
+     * Build the validated JSON body for reportInventory(), or null with $error.
+     *
+     * @param list<array<string, mixed>> $items
+     * @param array<string, string>|null $platform
+     */
+    public static function inventoryBody(string $kind, array $items, ?string $sensorId, ?array $platform, ?string &$error = null): ?string
+    {
+        $error = null;
+        if (!isset(self::INVENTORY_LIMITS[$kind])) {
+            $error = 'Unknown inventory kind';
+            return null;
+        }
+        if (!array_is_list($items)) {
+            $error = 'Inventory items must be a list';
+            return null;
+        }
+        if (count($items) > self::INVENTORY_LIMITS[$kind]) {
+            $error = 'Inventory exceeds ' . self::INVENTORY_LIMITS[$kind] . ' items';
+            return null;
+        }
+        $sensorId ??= '';
+        if (!self::inventoryText($sensorId, 0, 128)) {
+            $error = 'Invalid sensor identifier';
+            return null;
+        }
+        $packages = $kind === 'os-package';
+        if ($packages !== ($platform !== null)) {
+            $error = $packages ? 'os-package inventory requires a platform' : 'Only os-package inventory carries a platform';
+            return null;
+        }
+        if ($platform !== null) {
+            if (array_diff(array_keys($platform), self::INVENTORY_PLATFORM_FIELDS) !== [] || !isset($platform['id'])) {
+                $error = 'Invalid platform fields';
+                return null;
+            }
+            $normalized = [];
+            foreach (self::INVENTORY_PLATFORM_FIELDS as $field) {
+                $value = $platform[$field] ?? '';
+                if (!is_string($value) || !self::inventoryText($value, $field === 'id' ? 1 : 0, 100)) {
+                    $error = 'Invalid platform field: ' . $field;
+                    return null;
+                }
+                $normalized[$field] = $value;
+            }
+            $platform = $normalized;
+        }
+
+        $allowed = $packages ? ['name', 'version', 'source', 'arch'] : ['name', 'version', 'active'];
+        $seen = [];
+        $clean = [];
+        foreach ($items as $index => $item) {
+            if (!is_array($item) || array_diff(array_keys($item), $allowed) !== []) {
+                $error = 'Invalid inventory item at index ' . $index;
+                return null;
+            }
+            $name = $item['name'] ?? null;
+            $version = $item['version'] ?? null;
+            if (!is_string($name) || !self::inventoryText($name, 1, 200)
+                || !is_string($version) || !self::inventoryText($version, 1, 100)) {
+                $error = 'Invalid inventory name or version at index ' . $index;
+                return null;
+            }
+            $entry = ['name' => $name, 'version' => $version];
+            if (array_key_exists('active', $item)) {
+                if (!is_bool($item['active'])) {
+                    $error = 'Invalid active flag at index ' . $index;
+                    return null;
+                }
+                $entry['active'] = $item['active'];
+            }
+            foreach (['source' => 200, 'arch' => 64] as $field => $maximum) {
+                if (!array_key_exists($field, $item)) {
+                    continue;
+                }
+                if (!is_string($item[$field]) || !self::inventoryText($item[$field], 1, $maximum)) {
+                    $error = 'Invalid ' . $field . ' at index ' . $index;
+                    return null;
+                }
+                $entry[$field] = $item[$field];
+            }
+            $identity = $packages ? $name . "\0" . ($entry['arch'] ?? '') : $name;
+            if (isset($seen[$identity])) {
+                $error = 'Duplicate inventory item: ' . $name;
+                return null;
+            }
+            $seen[$identity] = true;
+            $clean[] = $entry;
+        }
+
+        // Only os-package carries a platform. Other kinds leave the field out
+        // rather than send null: Warden forwards WordPress lists through a
+        // closed decoder that refuses fields it does not know.
+        $report = ['sensor_id' => $sensorId, 'kind' => $kind];
+        if ($platform !== null) {
+            $report['platform'] = $platform;
+        }
+        $report['items'] = $clean;
+        $body = json_encode($report, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        if ($body === false) {
+            $error = 'Inventory could not be encoded';
+            return null;
+        }
+        if (strlen($body) > self::INVENTORY_MAX_BODY_BYTES) {
+            $error = 'Inventory exceeds ' . self::INVENTORY_MAX_BODY_BYTES . ' bytes';
+            return null;
+        }
+        return $body;
+    }
+
+    /** Valid UTF-8 within a byte length, with no C0, DEL or C1 control characters. */
+    private static function inventoryText(string $value, int $minimum, int $maximum): bool
+    {
+        $length = strlen($value);
+        return $length >= $minimum && $length <= $maximum
+            && preg_match('/\A[^\x{00}-\x{1F}\x{7F}-\x{9F}]*\z/u', $value) === 1;
+    }
+
     /**
      * Check whether an IP is on the blocklist for a given tier.
      * Fresh data is served from memory. During the stale grace window, a
