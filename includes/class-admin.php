@@ -41,6 +41,7 @@ class Witen_Admin {
 		add_action( 'admin_post_witen_integrity_action', [ $this, 'handle_integrity_action' ] );
 		add_action( 'admin_post_witen_save_login_slug', [ $this, 'handle_save_login_slug' ] );
 		add_action( 'admin_post_witen_htaccess_toggle', [ $this, 'handle_htaccess_toggle' ] );
+		add_action( 'admin_post_witen_hardening_notice', [ $this, 'handle_hardening_notice' ] );
 		add_action( 'admin_post_witen_save_advanced', [ $this, 'handle_save_advanced' ] );
 		add_action( 'admin_post_witen_save_htaccess', [ $this, 'handle_save_htaccess' ] );
 		add_action( 'admin_post_witen_save_trusted_proxies', [ $this, 'handle_save_trusted_proxies' ] );
@@ -636,6 +637,7 @@ class Witen_Admin {
      * @return void
      */
     private function render_notice() {
+        $this->render_hardening_notice();
         $notice = get_transient( 'witen_admin_notice' );
         if ( ! $notice ) {
             return;
@@ -645,6 +647,37 @@ class Witen_Admin {
         $type    = in_array( $notice[0], [ 'success', 'warning' ], true ) ? $notice[0] : 'error';
         $message = wp_kses( $notice[1] ?? '', [ 'strong' => [] ] );
         echo '<div class="notice notice-' . esc_attr( $type ) . ' is-dismissible"><p>' . wp_kses( $message, [ 'strong' => [] ] ) . '</p></div>';
+    }
+
+    /**
+     * Tell the owner once about recommended server rules that are off, on Witen's
+     * own pages only, so a new rule is announced instead of lowering a score.
+     */
+    private function render_hardening_notice(): void {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            return;
+        }
+        require_once __DIR__ . '/class-htaccess-hardening.php';
+        $ids = Witen_Htaccess_Hardening::unannounced_rules();
+        if ( $ids === [] ) {
+            return;
+        }
+        $rules = Witen_Htaccess_Hardening::get_rules();
+        $labels = array_map( static fn ( string $id ): string => $rules[ $id ]['label'], $ids );
+        $intro = __( 'These recommended server rules are off:', 'witen-blocker' );
+        if ( in_array( 'upgrade_folder_block', $ids, true ) ) {
+            // The rule is new because of WordPress 7.1.4; say why before listing it.
+            $intro = __( 'WordPress 7.1.4 fixed an attack on the upgrade folder, and Witen Blocker can now block that folder. These recommended server rules are off:', 'witen-blocker' );
+        }
+        echo '<div class="notice notice-info" id="witen-hardening-notice"><p><strong>' . esc_html__( 'Recommended server rules', 'witen-blocker' ) . '</strong></p>';
+        echo '<p>' . esc_html( $intro ) . ' ' . esc_html( implode( ', ', $labels ) ) . '. ' . esc_html__( 'None of them changes how your site works for visitors.', 'witen-blocker' ) . '</p><p>';
+        foreach ( [ 'enable' => [ __( 'Turn them on', 'witen-blocker' ), 'button button-primary' ], 'dismiss' => [ __( 'Not now', 'witen-blocker' ), 'button' ] ] as $choice => [ $label, $class ] ) {
+            echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="display:inline;margin-right:8px;">';
+            wp_nonce_field( 'witen_hardening_notice', '_witen_nonce' );
+            echo '<input type="hidden" name="action" value="witen_hardening_notice"><input type="hidden" name="choice" value="' . esc_attr( $choice ) . '">';
+            echo '<button type="submit" class="' . esc_attr( $class ) . '">' . esc_html( $label ) . '</button></form>';
+        }
+        echo '</p></div>';
     }
 
     /**
@@ -1138,7 +1171,15 @@ class Witen_Admin {
      * server. WordPress reports to Warden but can never lift a firewall block.
      */
     private function render_warden_firewall_note( Witen_Core $core ): void {
-        $lockout = human_time_diff( 0, $core->get_effective_login_ban_sec() );
+        $state = $core->warden_login_limits();
+        $longest = $core->get_effective_login_ban_sec();
+        $renewal = 0;
+        if ( $state['status'] === 'ok' ) {
+            // Warden's own failed sign-in threshold locks out for its own length.
+            $longest = max( $longest, $state['limits']['threshold_ban_sec'] );
+            $renewal = $state['limits']['renewal_max_sec'];
+        }
+        $lockout = human_time_diff( 0, $longest );
         ?>
         <div class="witen-card witen-warden-note" id="witen-warden-note">
             <h2><?php esc_html_e( 'Warden blocks at the firewall', 'witen-blocker' ); ?></h2>
@@ -1147,8 +1188,13 @@ class Witen_Admin {
             <h3><?php esc_html_e( 'To let an address back in', 'witen-blocker' ); ?></h3>
             <ul class="witen-warden-steps">
                 <li><strong><?php esc_html_e( 'Locked out after failed sign-ins:', 'witen-blocker' ); ?></strong> <code>sudo warden unban 203.0.113.7</code><br><?php
-                    /* translators: %s: longest lockout length, such as "1 hour". */
-                    echo esc_html( sprintf( __( 'Lockouts also end on their own, within %s.', 'witen-blocker' ), $lockout ) ); ?></li>
+                    if ( $renewal > $longest ) {
+                        /* translators: 1: longest lockout length, such as "1 hour". 2: longest renewed lockout, such as "7 days". */
+                        echo esc_html( sprintf( __( 'Lockouts also end on their own, within %1$s. An address that keeps hitting the firewall is held longer, up to %2$s.', 'witen-blocker' ), $lockout, human_time_diff( 0, $renewal ) ) );
+                    } else {
+                        /* translators: %s: longest lockout length, such as "1 hour". */
+                        echo esc_html( sprintf( __( 'Lockouts also end on their own, within %s.', 'witen-blocker' ), $lockout ) );
+                    } ?></li>
                 <li><strong><?php esc_html_e( 'On the Witen blocklist:', 'witen-blocker' ); ?></strong> <?php esc_html_e( 'add the address to never_block in /etc/witen/warden.toml, then run', 'witen-blocker' ); ?> <code>sudo warden reload</code><br><?php esc_html_e( 'Warden lets it through at the next blocklist refresh, within five minutes by default. Unbanning a blocklist address does not stick, because the next refresh restores it.', 'witen-blocker' ); ?></li>
                 <li><strong><?php esc_html_e( 'Blocked by hand on this page:', 'witen-blocker' ); ?></strong> <?php esc_html_e( 'use Unblock in the list below. WordPress placed that block, so WordPress can lift it.', 'witen-blocker' ); ?></li>
             </ul>
@@ -1600,15 +1646,25 @@ class Witen_Admin {
             <!-- .htaccess Hardening -->
             <?php
             require_once __DIR__ . '/class-htaccess-hardening.php';
-            $ht_rules   = Witen_Htaccess_Hardening::get_rules();
-            $ht_enabled = Witen_Htaccess_Hardening::get_enabled_rules();
-            $ht_grade   = Witen_Htaccess_Hardening::get_grade();
+            $ht_rules    = Witen_Htaccess_Hardening::get_rules();
+            $ht_enabled  = Witen_Htaccess_Hardening::get_enabled_rules();
+            $ht_status   = Witen_Htaccess_Hardening::get_status();
             $ht_writable = Witen_Htaccess_Hardening::is_writable();
-            $ht_active_count = count( array_filter( $ht_enabled ) );
+            $ht_groups   = [
+                Witen_Htaccess_Hardening::GROUP_RECOMMENDED => array_filter( $ht_rules, static fn ( array $rule ): bool => $rule['group'] === Witen_Htaccess_Hardening::GROUP_RECOMMENDED ),
+                Witen_Htaccess_Hardening::GROUP_OPTIONAL    => array_filter( $ht_rules, static fn ( array $rule ): bool => $rule['group'] === Witen_Htaccess_Hardening::GROUP_OPTIONAL ),
+            ];
+            $ht_all_on   = $ht_status['missing'] === [];
             ?>
             <div class="witen-card" id="witen-htaccess-hardening">
-                <h2><?php esc_html_e( '.htaccess Hardening', 'witen-blocker' ); ?></h2>
-                <p class="description">One-click server-level security rules for Apache-powered hosts. Each rule is written to your <code>.htaccess</code> file inside <code># BEGIN Witen Hardening</code> markers.</p>
+                <h2><?php esc_html_e( 'Server rules (.htaccess)', 'witen-blocker' ); ?></h2>
+                <p class="description"><?php esc_html_e( 'Rules your Apache server applies before WordPress runs. Witen Blocker writes them between # BEGIN Witen Hardening markers in your .htaccess file. When your server lets WordPress load its own pages, Witen Blocker then checks, past any cache, that your site still loads, and puts the file back if it does not.', 'witen-blocker' ); ?></p>
+                <?php $ht_check = Witen_Htaccess_Hardening::site_check(); ?>
+                <?php if ( $ht_check !== null && $ht_check['checked'] === false ) : ?>
+                    <div class="notice notice-warning inline" id="witen-htaccess-unchecked" style="margin-top: 16px;"><p>
+                        <?php esc_html_e( 'The last change to these rules was not checked: your server would not let Witen Blocker load your site, or a cache answered instead of your server. If your site works, there is nothing to do. If it shows an error, remove the "# BEGIN Witen Hardening" block from .htaccess; the recovery guide at witenlabs.com/docs/lockout shows how.', 'witen-blocker' ); ?>
+                    </p></div>
+                <?php endif; ?>
 
                 <?php if ( ! $ht_writable ) : ?>
                     <div class="notice notice-error inline" style="margin-top: 16px;"><p>
@@ -1618,48 +1674,50 @@ class Witen_Admin {
                 <?php endif; ?>
 
                 <div class="witen-status" style="margin-top: 16px;">
-                    <div class="witen-stat<?php echo $ht_grade['grade'] === 'A' || $ht_grade['grade'] === 'B' ? ' good' : ( $ht_grade['grade'] === 'F' ? ' bad' : '' ); ?>">
-                        <div class="witen-stat-value"><?php echo esc_html( $ht_grade['grade'] ); ?></div>
-                        <div class="witen-stat-label">Hardening Configuration Grade</div>
-                    </div>
-                    <div class="witen-stat">
-                        <div class="witen-stat-value"><?php echo (int) $ht_active_count; ?> / <?php echo count( $ht_rules ); ?></div>
-                        <div class="witen-stat-label">Rules Enabled in Settings</div>
-                    </div>
-                    <div class="witen-stat">
-                        <div class="witen-stat-value"><?php echo (int) round( $ht_grade['percentage'] ); ?>%</div>
-                        <div class="witen-stat-label">Weighted Rule Coverage</div>
+                    <div class="witen-stat<?php echo $ht_all_on ? ' good' : ''; ?>">
+                        <div class="witen-stat-value"><?php echo (int) $ht_status['recommended_on']; ?> / <?php echo (int) $ht_status['recommended']; ?></div>
+                        <div class="witen-stat-label"><?php esc_html_e( 'Recommended rules on', 'witen-blocker' ); ?></div>
                     </div>
                 </div>
-
-                <p class="description"><?php esc_html_e( 'The grade measures the weighted share of hardening rules enabled in settings. It does not assess overall site security or verify that the web server enforces these rules.', 'witen-blocker' ); ?></p>
+                <p class="description"><?php esc_html_e( 'This counts the rules turned on here. Your web server decides whether it applies them, and these rules are only one part of keeping a site safe.', 'witen-blocker' ); ?></p>
 
                 <div style="display: flex; gap: 10px; margin: 10px 0 20px;">
                     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: inline;">
                         <?php wp_nonce_field( 'witen_htaccess', '_witen_nonce' ); ?>
                         <input type="hidden" name="action" value="witen_htaccess_toggle">
-                        <input type="hidden" name="toggle" value="all_on">
-                        <button type="submit" class="button button-primary"><?php esc_html_e( 'Enable All', 'witen-blocker' ); ?></button>
+                        <input type="hidden" name="toggle" value="recommended_on">
+                        <button type="submit" class="button button-primary" <?php disabled( ! $ht_writable || $ht_all_on ); ?>><?php esc_html_e( 'Turn on recommended rules', 'witen-blocker' ); ?></button>
                     </form>
                     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: inline;">
                         <?php wp_nonce_field( 'witen_htaccess', '_witen_nonce' ); ?>
                         <input type="hidden" name="action" value="witen_htaccess_toggle">
                         <input type="hidden" name="toggle" value="all_off">
-                        <button type="submit" class="button"><?php esc_html_e( 'Disable All', 'witen-blocker' ); ?></button>
+                        <button type="submit" class="button" <?php disabled( ! $ht_writable ); ?>><?php esc_html_e( 'Turn off all rules', 'witen-blocker' ); ?></button>
                     </form>
                 </div>
 
+                <?php foreach ( $ht_groups as $ht_group => $ht_group_rules ) :
+                    if ( $ht_group_rules === [] ) { continue; }
+                    $ht_optional = $ht_group === Witen_Htaccess_Hardening::GROUP_OPTIONAL;
+                    $ht_optional_open = $ht_optional && $ht_status['optional_on'] > 0;
+                ?>
+                <?php if ( $ht_optional ) : ?>
+                <details id="witen-htaccess-optional" style="margin-top: 20px;"<?php echo $ht_optional_open ? ' open' : ''; ?>>
+                    <summary><strong><?php esc_html_e( 'Optional rules', 'witen-blocker' ); ?></strong> &mdash; <?php esc_html_e( 'each one turns a feature off. Turn one on only if you know you do not use that feature.', 'witen-blocker' ); ?></summary>
+                <?php else : ?>
+                <h3><?php esc_html_e( 'Recommended', 'witen-blocker' ); ?></h3>
+                <?php endif; ?>
                 <table class="witen-table">
                     <thead>
                         <tr>
                             <th style="width: 30px;"><?php esc_html_e( 'Active', 'witen-blocker' ); ?></th>
                             <th><?php esc_html_e( 'Rule', 'witen-blocker' ); ?></th>
-                            <th><?php esc_html_e( 'Description', 'witen-blocker' ); ?></th>
+                            <th><?php esc_html_e( 'What it does', 'witen-blocker' ); ?></th>
                             <th style="width: 90px;"><?php esc_html_e( 'Action', 'witen-blocker' ); ?></th>
                         </tr>
                     </thead>
                     <tbody>
-                    <?php foreach ( $ht_rules as $id => $rule ) :
+                    <?php foreach ( $ht_group_rules as $id => $rule ) :
                         $is_active = ! empty( $ht_enabled[ $id ] );
                     ?>
                         <tr>
@@ -1679,9 +1737,8 @@ class Witen_Admin {
                                     <input type="hidden" name="toggle" value="rule">
                                     <input type="hidden" name="rule_id" value="<?php echo esc_attr( $id ); ?>">
                                     <input type="hidden" name="enable" value="<?php echo $is_active ? '0' : '1'; ?>">
-                                    <button type="submit" class="button button-small"
-                                        <?php echo ! $ht_writable ? 'disabled' : ''; ?>>
-                                        <?php echo $is_active ? 'Disable' : 'Enable'; ?>
+                                    <button type="submit" class="button button-small" <?php disabled( ! $ht_writable ); ?>>
+                                        <?php echo $is_active ? esc_html__( 'Turn off', 'witen-blocker' ) : esc_html__( 'Turn on', 'witen-blocker' ); ?>
                                     </button>
                                 </form>
                             </td>
@@ -1689,6 +1746,10 @@ class Witen_Admin {
                     <?php endforeach; ?>
                     </tbody>
                 </table>
+                <?php if ( $ht_optional ) : ?>
+                </details>
+                <?php endif; ?>
+                <?php endforeach; ?>
             </div>
 
             <?php if ( (bool) get_option( 'witen_advanced_htaccess_editor', false ) ) :
@@ -1803,11 +1864,38 @@ class Witen_Admin {
             array_keys( Witen_Htaccess_Hardening::get_rules() ),
             static fn ( bool $state ) => Witen_Htaccess_Hardening::toggle_all( $state ),
             static fn ( string $rule ) => Witen_Htaccess_Hardening::enable_rule( $rule ),
-            static fn ( string $rule ) => Witen_Htaccess_Hardening::disable_rule( $rule )
+            static fn ( string $rule ) => Witen_Htaccess_Hardening::disable_rule( $rule ),
+            static fn () => Witen_Htaccess_Hardening::last_error(),
+            static fn () => Witen_Htaccess_Hardening::last_refused_labels(),
+            static fn () => Witen_Htaccess_Hardening::last_unchecked()
         );
         set_transient( 'witen_admin_notice', $notice, 30 );
 
-        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan' ) );
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan#witen-htaccess-hardening' ) );
+        exit;
+    }
+
+    /** Answer the one-time notice about recommended server rules the owner has not seen yet. */
+    public function handle_hardening_notice(): void {
+        if ( ! Witen_Network_Policy::can_manage_shared_files() ) { wp_die( 'Only a network administrator on the main site can manage shared server settings.' ); }
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_hardening_notice', '_witen_nonce' );
+        require_once __DIR__ . '/class-htaccess-hardening.php';
+        $choice = isset( $_POST['choice'] ) ? sanitize_text_field( wp_unslash( $_POST['choice'] ) ) : '';
+        // Act on what the notice showed as of now, never on rule ids sent by the browser.
+        $notice = ( new Witen_Admin_Actions() )->answer_hardening_notice(
+            $choice,
+            Witen_Htaccess_Hardening::unannounced_rules(),
+            static fn ( array $rules ) => Witen_Htaccess_Hardening::enable_rules( $rules ),
+            static fn ( array $rules ) => Witen_Htaccess_Hardening::acknowledge( $rules ),
+            static fn () => Witen_Htaccess_Hardening::last_error(),
+            static fn () => Witen_Htaccess_Hardening::last_refused_labels(),
+            static fn () => Witen_Htaccess_Hardening::last_unchecked()
+        );
+        set_transient( 'witen_admin_notice', $notice, 30 );
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-scan#witen-htaccess-hardening' ) );
         exit;
     }
 
@@ -2013,9 +2101,48 @@ class Witen_Admin {
                         <tr><th scope="row"><label for="witen_login_max_failures"><?php esc_html_e( 'Max Failures', 'witen-blocker' ); ?></label></th><td><input type="number" id="witen_login_max_failures" name="login_max_failures" value="<?php echo esc_attr( (string) $login_max_failures ); ?>" min="1" max="100" style="width: 80px;"></td></tr>
                         <tr><th scope="row"><label for="witen_login_ban_sec"><?php esc_html_e( 'Ban Duration (s)', 'witen-blocker' ); ?></label></th><td><input type="number" id="witen_login_ban_sec" name="login_ban_sec" value="<?php echo esc_attr( (string) $login_ban_sec ); ?>" min="1" max="864000" style="width: 120px;"></td></tr>
                     </table>
+                    <?php $this->render_warden_lockout_notes( $login_max_failures, $login_ban_sec ); ?>
                     <p class="submit"><button type="submit" class="button button-primary"><?php esc_html_e( 'Save Login Limits', 'witen-blocker' ); ?></button></p>
                 </form>
             </div>
+        <?php
+    }
+
+    /**
+     * With Warden, say what it really enforces: a lockout length it shortens, its own failed
+     * sign-in threshold when that is reached before this one, and an older Warden that cuts
+     * lockouts without saying so.
+     */
+    private function render_warden_lockout_notes( int $max_failures, int $ban_sec ): void {
+        $core = Witen_Core::get_instance();
+        $state = $core->warden_login_limits();
+        if ( $state['status'] === 'local' ) {
+            return;
+        }
+        $effective = $core->get_effective_login_ban_sec();
+        ?>
+        <div class="witen-warden-lockout" id="witen-warden-lockout">
+            <p class="description"><?php esc_html_e( 'Warden enforces these lockouts at the server firewall.', 'witen-blocker' ); ?></p>
+            <?php if ( $effective < $ban_sec ) : ?>
+                <p class="description witen-warden-lockout-cap"><?php
+                    /* translators: 1: longest lockout Warden allows, such as "1 day". 2: the ban duration set here. */
+                    echo esc_html( sprintf( __( 'Warden on this server allows lockouts of up to %1$s, so a lockout lasts %1$s, not %2$s.', 'witen-blocker' ), human_time_diff( 0, $effective ), human_time_diff( 0, $ban_sec ) ) );
+                    if ( $state['status'] === 'ok' && $effective < Witen_Core::WARDEN_MAX_BAN_SEC ) {
+                        echo ' ';
+                        esc_html_e( 'To allow longer, raise max_duration_sec under [jail.plugin_bans] in /etc/witen/warden.toml, up to one day, then run sudo warden reload.', 'witen-blocker' );
+                    }
+                ?></p>
+            <?php endif; ?>
+            <?php if ( $state['status'] === 'ok' && $state['limits']['failures'] > 0 && $max_failures > $state['limits']['failures'] ) : ?>
+                <p class="description witen-warden-lockout-threshold"><?php
+                    /* translators: 1: failed sign-ins, 2: window such as "5 mins", 3: lockout length such as "1 hour", 4: the Max Failures set here. */
+                    echo esc_html( sprintf( __( 'Warden also counts failed sign-ins itself, across every site on this server. It locks an address out after %1$d within %2$s, for %3$s, before your limit of %4$d is reached.', 'witen-blocker' ), $state['limits']['failures'], human_time_diff( 0, $state['limits']['window_sec'] ), human_time_diff( 0, $state['limits']['threshold_ban_sec'] ), $max_failures ) );
+                ?></p>
+            <?php endif; ?>
+            <?php if ( $state['status'] === 'outdated' && $ban_sec > HOUR_IN_SECONDS ) : ?>
+                <p class="description witen-warden-lockout-outdated"><?php esc_html_e( 'Warden on this server is older than 0.1.41 and shortens lockouts to its own ban_duration_sec, one hour by default. Update Warden to have the ban duration set here honoured.', 'witen-blocker' ); ?></p>
+            <?php endif; ?>
+        </div>
         <?php
     }
 

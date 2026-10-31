@@ -50,11 +50,16 @@ final class Witen_Admin_Actions {
     /**
      * Dispatch a hardening command through explicit collaborators.
      *
-     * @param callable(bool):void $toggle_all
-     * @param callable(string):void $enable_rule
-     * @param callable(string):void $disable_rule
-     * @return array{0:string,1:string}
+     * A collaborator returning false failed and changed nothing; $last_error says why.
+     *
      * @param list<string> $allowed_rules
+     * @param callable(bool):(bool|null) $toggle_all
+     * @param callable(string):(bool|null) $enable_rule
+     * @param callable(string):(bool|null) $disable_rule
+     * @param (callable():string)|null $last_error
+     * @param (callable():list<string>)|null $refused
+     * @param (callable():bool)|null $unchecked
+     * @return array{0:string,1:string}
      */
     public function update_hardening(
         string $command,
@@ -63,11 +68,17 @@ final class Witen_Admin_Actions {
         array $allowed_rules,
         callable $toggle_all,
         callable $enable_rule,
-        callable $disable_rule
+        callable $disable_rule,
+        ?callable $last_error = null,
+        ?callable $refused = null,
+        ?callable $unchecked = null
     ): array {
-        if ( $command === 'all_on' || $command === 'all_off' ) {
-            $toggle_all( $command === 'all_on' );
-            return [ 'success', $command === 'all_on' ? 'All .htaccess hardening rules enabled.' : 'All .htaccess hardening rules disabled.' ];
+        if ( $command === 'recommended_on' || $command === 'all_off' ) {
+            $ok = $toggle_all( $command === 'recommended_on' );
+            if ( $ok === false ) {
+                return self::hardening_failure( $last_error );
+            }
+            return $command === 'recommended_on' ? self::recommended_result( $refused, $unchecked ) : [ 'success', 'All server rules are off.' ];
         }
         if ( $command !== 'rule' ) {
             return [ 'error', 'Unsupported .htaccess hardening action.' ];
@@ -75,12 +86,76 @@ final class Witen_Admin_Actions {
         if ( $rule_id === '' || ! in_array( $rule_id, $allowed_rules, true ) ) {
             return [ 'error', 'A hardening rule is required.' ];
         }
-        if ( $enable ) {
-            $enable_rule( $rule_id );
-        } else {
-            $disable_rule( $rule_id );
+        $ok = $enable ? $enable_rule( $rule_id ) : $disable_rule( $rule_id );
+        if ( $ok === false ) {
+            return self::hardening_failure( $last_error );
+        }
+        if ( $enable && $unchecked !== null && $unchecked() === true ) {
+            return [ 'warning', 'Rule turned on. ' . self::UNCHECKED_ADVICE ];
         }
         return [ 'success', 'Rule updated.' ];
+    }
+
+    /**
+     * Answer the one-time notice about recommended rules: turn them on, or
+     * record that the owner has seen them.
+     *
+     * @param list<string> $rules The rules the notice listed.
+     * @param callable(list<string>):bool $enable_rules
+     * @param callable(list<string>):void $acknowledge
+     * @param (callable():string)|null $last_error
+     * @param (callable():list<string>)|null $refused
+     * @param (callable():bool)|null $unchecked
+     * @return array{0:string,1:string}
+     */
+    public function answer_hardening_notice( string $choice, array $rules, callable $enable_rules, callable $acknowledge, ?callable $last_error = null, ?callable $refused = null, ?callable $unchecked = null ): array {
+        if ( $rules === [] ) {
+            return [ 'success', 'Your recommended server rules are up to date.' ];
+        }
+        if ( $choice === 'enable' ) {
+            if ( $enable_rules( $rules ) === false ) {
+                // Still announce them once; the hardening page shows they are off.
+                $acknowledge( $rules );
+                return self::hardening_failure( $last_error );
+            }
+            return self::recommended_result( $refused, $unchecked );
+        }
+        if ( $choice === 'dismiss' ) {
+            $acknowledge( $rules );
+            return [ 'success', 'Okay. You can turn these rules on any time under Security Scan.' ];
+        }
+        return [ 'error', 'Unsupported .htaccess hardening action.' ];
+    }
+
+    /**
+     * @param (callable():list<string>)|null $refused Labels of rules the server would not take.
+     * @param (callable():bool)|null $unchecked Whether the change could not be checked.
+     * @return array{0:string,1:string}
+     */
+    private static function recommended_result( ?callable $refused, ?callable $unchecked = null ): array {
+        $labels = $refused !== null ? (array) $refused() : [];
+        $message = 'Recommended server rules are on.';
+        if ( $labels !== [] ) {
+            $list = implode( ', ', array_map( 'strval', $labels ) );
+            $verb = count( $labels ) === 1 ? 'it' : 'them';
+            $message = "Recommended server rules are on, except {$list}: your site stopped loading with {$verb}, so Witen Blocker left {$verb} off. Your server does not allow {$verb}.";
+        }
+        if ( $unchecked !== null && $unchecked() === true ) {
+            return [ 'warning', $message . ' ' . self::UNCHECKED_ADVICE ];
+        }
+        return [ $labels === [] ? 'success' : 'warning', $message ];
+    }
+
+    /** What to do when a change could not be checked, so no message implies a check that did not run. */
+    const UNCHECKED_ADVICE = 'Witen Blocker could not check your site: your server would not let it load your site, or a cache answered instead of your server. Open your site now. If it shows an error, remove the "# BEGIN Witen Hardening" block from .htaccess; the recovery guide at witenlabs.com/docs/lockout shows how.';
+
+    /** @return array{0:string,1:string} */
+    private static function hardening_failure( ?callable $last_error ): array {
+        $reason = $last_error !== null ? (string) $last_error() : '';
+        if ( $reason === 'site_broke' ) {
+            return [ 'error', 'Your site stopped loading with that change, so Witen Blocker put your .htaccess back as it was. Your server does not allow this rule.' ];
+        }
+        return [ 'error', 'Witen Blocker could not write your .htaccess file, so nothing changed.' ];
     }
 
     /**

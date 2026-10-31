@@ -1,5 +1,16 @@
 === Witen Blocker Changelog ===
 
+= 0.6.54 =
+* The server rules page no longer gives your site a letter grade, on purpose. The grade rewarded rules that switch features off, such as blocking XML-RPC, which breaks Jetpack and the WordPress mobile apps, and it dropped whenever we added a rule. It now shows how many recommended rules are on.
+* Recommended rules have no real downside for a normal site. "Turn on recommended rules" replaces "Enable All" and never turns on an optional rule.
+* Blocking XML-RPC and hiding the server signature are now optional rules, listed apart with what each one turns off. If you already block XML-RPC, it stays blocked. Most sites can leave XML-RPC on: login lockout already covers it, and WordPress checks only one password per XML-RPC request.
+* New recommended rule: block the upgrade folder. WordPress 7.1.4 fixed an attack on wp-content/upgrade during updates; this rule refuses every web request into that folder. A one-time notice on Witen pages offers to turn it on.
+* When your server lets WordPress load its own pages, every change to .htaccess now checks, past any cache, that your site still loads, and puts the file back if it does not. Where the check cannot run, Witen says so and tells you how to undo the change. On a host that does not allow a rule, the other recommended rules still turn on, and Witen names the one it left off.
+* Changes that fail now say why, instead of reporting success.
+* With Warden on the server, the login lockout settings now show the lockout Warden really enforces. If Warden allows a shorter lockout than the one you set, or counts failed sign-ins across your sites and locks an address out before your limit, the settings say so. Warden 0.1.41 enforces the lockout length you set, up to one day by default; older versions cut it to an hour, and the settings warn when that applies.
+* Treat requests for PHP files inside wp-content/upgrade as webshell probes.
+* Bundle Witen SDK 1.8.1.
+
 = 0.6.53 =
 * Turn on Vulnerability alerts in Settings to share your installed plugin and theme versions. Witen then lists the ones with known vulnerabilities, and the version that fixes each, on the Vulnerability Intel page. It is off until you turn it on, and only plugin and theme names and versions are sent.
 * Turning Vulnerability alerts off deletes the shared list from Witen.

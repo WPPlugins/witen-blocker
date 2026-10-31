@@ -104,7 +104,7 @@ final class RequestClassifier
         $path=$this->path($uri);$base=basename($path);
         if($base==='shell'&&str_contains($path,'/wp-content/plugins/'))return true;
         if(in_array($base,['b.php','m.php','mini.php','shell.php','upload.php','system.php','system_log.php','backup.php','config.php','wp.php','classwithtostring.php','chosen.php','packed.php','worksec.php','bolt.php','bless.php','shadow-bot.php','tinyfilemanager.php','lock360.php'],true)||(str_starts_with($base,'shell')&&str_ends_with($base,'.php')))return true;
-        return str_ends_with($base,'.php')&&$this->contains($path,['/wp-content/uploads/','/uploads/','/upload/','/storage/framework/views/','/cache/','/tmp/']);
+        return str_ends_with($base,'.php')&&$this->contains($path,['/wp-content/uploads/','/wp-content/upgrade/','/uploads/','/upload/','/storage/framework/views/','/cache/','/tmp/']);
     }
 
     private function bot(string $userAgent): ?array

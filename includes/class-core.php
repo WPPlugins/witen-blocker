@@ -131,7 +131,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.53';
+	const PLUGIN_VERSION     = '0.6.54';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     /** Longest lockout Warden accepts from a WordPress caller (see Witen_Event_Normalizer). */
@@ -184,11 +184,92 @@ class Witen_Core {
 
     /**
      * How long a sign-in lockout actually lasts. Requests to Warden are capped at
-     * WARDEN_MAX_BAN_SEC when the event is normalized, so socket mode never lasts longer.
+     * WARDEN_MAX_BAN_SEC when the event is normalized, and Warden honours them up to
+     * its own plugin ban cap, which it reports from 0.1.41.
      */
     public function get_effective_login_ban_sec(): int {
         $seconds = $this->get_login_ban_sec();
-        return $this->using_socket ? min( $seconds, self::WARDEN_MAX_BAN_SEC ) : $seconds;
+        if ( ! $this->using_socket ) {
+            return $seconds;
+        }
+        $limits = $this->warden_login_limits();
+        $cap = $limits['status'] === 'ok' ? $limits['limits']['max_ban_sec'] : self::WARDEN_MAX_BAN_SEC;
+        return min( $seconds, $cap );
+    }
+
+    const WARDEN_LOGIN_LIMITS_TRANSIENT = 'witen_warden_login_limits';
+    const WARDEN_LOGIN_LIMITS_TTL = 10 * MINUTE_IN_SECONDS;
+
+    /**
+     * How Warden on this server enforces sign-in lockouts, from its capabilities and cached
+     * briefly. Status is 'ok' with the limits, 'outdated' for a Warden before 0.1.41 (which
+     * cuts lockouts to its own ban_duration_sec and does not say so), 'unknown' when Warden
+     * cannot be asked or answers out of contract, or 'local' without Warden.
+     *
+     * @return array{status: 'ok', limits: array{max_ban_sec: int, failures: int, window_sec: int, threshold_ban_sec: int, renewal_max_sec: int}}
+     *     |array{status: 'outdated'|'unknown'|'local', limits: null}
+     */
+    public function warden_login_limits(): array {
+        if ( ! $this->using_socket ) {
+            return [ 'status' => 'local', 'limits' => null ];
+        }
+        $cached = get_transient( self::WARDEN_LOGIN_LIMITS_TRANSIENT );
+        $cached_result = is_array( $cached ) ? self::parse_warden_login_limits( $cached ) : null;
+        if ( $cached_result !== null ) {
+            return $cached_result;
+        }
+        $transport = $this->client ? $this->client->getTransport() : null;
+        if ( ! is_object( $transport ) || ! method_exists( $transport, 'capabilities' ) ) {
+            return [ 'status' => 'unknown', 'limits' => null ];
+        }
+        $capabilities = $transport->capabilities();
+        if ( ! is_array( $capabilities ) ) {
+            // Not cached: the next page asks again once Warden is back.
+            return [ 'status' => 'unknown', 'limits' => null ];
+        }
+        $result = self::parse_warden_login_limits( $capabilities );
+        if ( $result === null ) {
+            return [ 'status' => 'unknown', 'limits' => null ];
+        }
+        set_transient( self::WARDEN_LOGIN_LIMITS_TRANSIENT, $capabilities, self::WARDEN_LOGIN_LIMITS_TTL );
+        return $result;
+    }
+
+    /**
+     * Read wordpress_login_limits from a Warden capabilities document. Every field must be an
+     * integer within the range Warden can produce; anything else is out of contract (null).
+     *
+     * @param array<mixed> $capabilities
+     * @return array{status: 'ok', limits: array{max_ban_sec: int, failures: int, window_sec: int, threshold_ban_sec: int, renewal_max_sec: int}}|array{status: 'outdated', limits: null}|null
+     */
+    public static function parse_warden_login_limits( array $capabilities ): ?array {
+        if ( ! array_key_exists( 'wordpress_login_limits', $capabilities ) ) {
+            return [ 'status' => 'outdated', 'limits' => null ];
+        }
+        $raw = $capabilities['wordpress_login_limits'];
+        if ( ! is_array( $raw ) ) {
+            return null;
+        }
+        $ranges = [
+            'max_ban_sec'       => [ 60, self::WARDEN_MAX_BAN_SEC ],
+            'failures'          => [ 0, 1000000 ],
+            'window_sec'        => [ 1, 30 * DAY_IN_SECONDS ],
+            'threshold_ban_sec' => [ 60, 7 * DAY_IN_SECONDS ],
+            'renewal_max_sec'   => [ 0, 365 * DAY_IN_SECONDS ],
+        ];
+        foreach ( $ranges as $key => [ $low, $high ] ) {
+            $value = $raw[ $key ] ?? null;
+            if ( ! is_int( $value ) || $value < $low || $value > $high ) {
+                return null;
+            }
+        }
+        return [ 'status' => 'ok', 'limits' => [
+            'max_ban_sec'       => (int) $raw['max_ban_sec'],
+            'failures'          => (int) $raw['failures'],
+            'window_sec'        => (int) $raw['window_sec'],
+            'threshold_ban_sec' => (int) $raw['threshold_ban_sec'],
+            'renewal_max_sec'   => (int) $raw['renewal_max_sec'],
+        ] ];
     }
 
     /** Resolve the same effective limits for enforcement and administration. */

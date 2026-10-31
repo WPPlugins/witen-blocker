@@ -59,6 +59,8 @@ $options = [
     'witen_bot_last_fetch',
     'witen_login_slug',
     'witen_htaccess_rules',
+    'witen_htaccess_rules_seen',
+    'witen_htaccess_site_check',
     'witen_trusted_proxy_headers',
     'witen_trusted_proxy_mode',
     'witen_trusted_proxy_networks',
@@ -134,6 +136,7 @@ $transients = [
     'witen_reporter_heartbeat',
     'witen_inventory_reported',
     'witen_inventory_retry',
+    'witen_warden_login_limits',
 ];
 
 // Options, transients, cron and audit tables all belong to individual sites.
