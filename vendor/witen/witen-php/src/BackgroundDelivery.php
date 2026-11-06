@@ -19,6 +19,12 @@ final class BackgroundDelivery
     ) {
     }
 
+    /**
+     * Queue an event for background delivery.
+     *
+     * Any category is accepted. Categories missing from the Collector's
+     * contract (see EventCategories) are stored but never scored or published.
+     */
     public function enqueue(array $event): bool
     {
         ReportedOutcome::validateEvent($event);

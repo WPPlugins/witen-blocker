@@ -33,6 +33,7 @@ class ComposerStaticInit25f1988536b28124997ecdcec04ee401
         'Witen\\DecisionReceipt' => __DIR__ . '/..' . '/witen/witen-php/src/DecisionReceipt.php',
         'Witen\\DeliveryBatch' => __DIR__ . '/..' . '/witen/witen-php/src/DeliveryBatch.php',
         'Witen\\DeliveryPolicy' => __DIR__ . '/..' . '/witen/witen-php/src/DeliveryPolicy.php',
+        'Witen\\EventCategories' => __DIR__ . '/..' . '/witen/witen-php/src/EventCategories.php',
         'Witen\\EventQueue' => __DIR__ . '/..' . '/witen/witen-php/src/EventQueue.php',
         'Witen\\ReceiptQueue' => __DIR__ . '/..' . '/witen/witen-php/src/ReceiptQueue.php',
         'Witen\\ReportedOutcome' => __DIR__ . '/..' . '/witen/witen-php/src/ReportedOutcome.php',

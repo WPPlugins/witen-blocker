@@ -1,5 +1,11 @@
 === Witen Blocker Changelog ===
 
+= 0.6.55 =
+* Malware scans keep going when a folder or file can't be read, and keep every match they found. Before, one unreadable folder could stop the scan and lose its results.
+* The Security Scan page lists the paths it couldn't check as scan warnings, apart from malware results. Warnings are never sent as malware samples.
+* You can turn off Witen's comment spam protection in Settings, for example if Akismet or another plugin already filters your comments. It stays on by default. Turning it off removes the hidden comment-form fields and timing check, and stops the shared spammer list.
+* Bundle Witen SDK 1.8.2.
+
 = 0.6.54 =
 * The server rules page no longer gives your site a letter grade, on purpose. The grade rewarded rules that switch features off, such as blocking XML-RPC, which breaks Jetpack and the WordPress mobile apps, and it dropped whenever we added a rule. It now shows how many recommended rules are on.
 * Recommended rules have no real downside for a normal site. "Turn on recommended rules" replaces "Enable All" and never turns on an optional rule.

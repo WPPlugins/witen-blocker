@@ -83,6 +83,8 @@ $options = [
     'witen_malware_last_scan',
     'witen_malware_findings',
     'witen_malware_stats',
+    'witen_comment_spam_enabled',
+    'witen_shared_spam_enabled',
     'witen_spam_blocked',
     'witen_spam_by_date',
     'witen_features_cache',

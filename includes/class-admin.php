@@ -192,7 +192,7 @@ class Witen_Admin {
                 <h2><?php esc_html_e( 'Protection active', 'witen-blocker' ); ?></h2>
                 <ul>
                     <li><?php esc_html_e( 'Login lockout limits repeated password guessing.', 'witen-blocker' ); ?></li>
-                    <li><?php esc_html_e( 'Comment spam checks run on this site.', 'witen-blocker' ); ?></li>
+                    <?php if ( Witen_Spam::enabled() ) : ?><li><?php esc_html_e( 'Comment spam checks run on this site.', 'witen-blocker' ); ?></li><?php endif; ?>
                     <li><?php esc_html_e( 'Known template traversal and comment exploit requests are blocked.', 'witen-blocker' ); ?></li>
                     <li><?php esc_html_e( 'Daily file scans check changes and suspicious patterns.', 'witen-blocker' ); ?></li>
                 </ul>
@@ -950,12 +950,14 @@ class Witen_Admin {
             </div>
 
             <div class="witen-card" id="witen-comment-protection">
-                <h2><?php esc_html_e( 'Shared comment spam protection', 'witen-blocker' ); ?></h2>
-                <p><?php esc_html_e( 'Connected sites can mark comments from known spammers as spam. Comments remain available in the Spam folder for review. Honeypot and timing checks also run locally.', 'witen-blocker' ); ?></p>
+                <h2><?php esc_html_e( 'Comment spam protection', 'witen-blocker' ); ?></h2>
+                <p><?php esc_html_e( 'Witen marks spam comments as spam. They stay in the Spam folder for review.', 'witen-blocker' ); ?></p>
                 <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                     <?php wp_nonce_field( 'witen_save_spam_settings', '_witen_nonce' ); ?>
                     <input type="hidden" name="action" value="witen_save_spam_settings">
-                    <label><input type="checkbox" name="shared_spam_enabled" value="1" <?php checked( (bool) get_option( 'witen_shared_spam_enabled', true ) ); ?>> <?php esc_html_e( 'Use the shared spammer list for comments', 'witen-blocker' ); ?></label>
+                    <label><input type="checkbox" name="comment_spam_enabled" value="1" <?php checked( Witen_Spam::enabled() ); ?>> <?php esc_html_e( 'Protect comments from spam', 'witen-blocker' ); ?></label>
+                    <p class="description"><?php esc_html_e( 'Hidden-field and timing checks catch automated comments. Turn this off if another plugin, such as Akismet, already filters your comments.', 'witen-blocker' ); ?></p>
+                    <label><input type="checkbox" name="shared_spam_enabled" value="1" <?php checked( (bool) get_option( 'witen_shared_spam_enabled', true ) ); ?> <?php disabled( ! Witen_Spam::enabled() ); ?>> <?php esc_html_e( 'Also use the shared spammer list (connected sites)', 'witen-blocker' ); ?></label>
                     <p class="description"><?php esc_html_e( 'This list applies to comments only. It does not add login, firewall, or site-wide blocks. The list refreshes in the background; unavailable or expired data does not reject comments.', 'witen-blocker' ); ?></p>
                     <?php $spam_status = $core->shared_spam_status(); ?>
                     <p><?php if ( $spam_status['status'] === 'current' ) {
@@ -1507,6 +1509,9 @@ class Witen_Admin {
                 <?php
                 $mal_findings = class_exists( 'Witen_Malware_Scanner' ) ? Witen_Malware_Scanner::get_findings() : [];
                 ?>
+                <?php if ( array_filter( $mal_findings, static fn( array $finding ): bool => ( $finding['category'] ?? '' ) === 'scan_runtime' ) ) : ?>
+                    <div class="notice notice-warning inline"><p><?php esc_html_e( 'Scan incomplete. Some paths could not be checked. Accessible files were scanned; review the scan warnings below before treating the site as clean.', 'witen-blocker' ); ?></p></div>
+                <?php endif; ?>
                 <?php if ( ! empty( $mal_findings ) ) : ?>
                     <h3 style="margin-top: 20px;"><?php esc_html_e( 'Latest Scan Findings', 'witen-blocker' ); ?></h3>
                     <table class="witen-table" style="font-size: 13px;">
@@ -1535,7 +1540,7 @@ class Witen_Admin {
                                         $badge .= '';
                                     }
                                     ?>
-                                    <span class="<?php echo esc_attr( $badge ); ?>"><?php echo esc_html( strtoupper( $conf ) ); ?></span>
+                                    <span class="<?php echo esc_attr( $badge ); ?>"><?php echo esc_html( ( $f['category'] ?? '' ) === 'scan_runtime' ? __( 'Scan warning', 'witen-blocker' ) : strtoupper( $conf ) ); ?></span>
                                 </td>
                                 <td style="font-size: 13px;"><?php echo esc_html( $f['description'] ?? '' ); ?></td>
                             </tr>
@@ -1908,10 +1913,17 @@ class Witen_Admin {
         }
         check_admin_referer( 'witen_save_spam_settings', '_witen_nonce' );
         // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- exact string comparison; no text is persisted.
-        $enabled = isset( $_POST['shared_spam_enabled'] ) && is_string( $_POST['shared_spam_enabled'] ) && wp_unslash( $_POST['shared_spam_enabled'] ) === '1';
-        update_option( 'witen_shared_spam_enabled', $enabled, false );
+        $protection = isset( $_POST['comment_spam_enabled'] ) && is_string( $_POST['comment_spam_enabled'] ) && wp_unslash( $_POST['comment_spam_enabled'] ) === '1';
+        update_option( Witen_Spam::OPTION_ENABLED, $protection, false );
+        // A disabled checkbox is not submitted: keep the shared-list choice
+        // while protection is off, so turning protection back on restores it.
+        if ( $protection ) {
+            // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- exact string comparison; no text is persisted.
+            $enabled = isset( $_POST['shared_spam_enabled'] ) && is_string( $_POST['shared_spam_enabled'] ) && wp_unslash( $_POST['shared_spam_enabled'] ) === '1';
+            update_option( 'witen_shared_spam_enabled', $enabled, false );
+        }
         delete_transient( 'witen_spam_refresh_attempt' );
-        set_transient( 'witen_admin_notice', [ 'success', 'Comment protection saved.' ], 30 );
+        set_transient( 'witen_admin_notice', [ 'success', $protection ? 'Comment protection saved.' : 'Comment spam protection off. Witen no longer checks comments.' ], 30 );
         wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings#witen-comment-protection' ) );
         exit;
     }

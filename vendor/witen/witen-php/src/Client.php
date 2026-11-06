@@ -506,6 +506,12 @@ class Client
         return hash_equals($expected, $match[1]) ? $content : false;
     }
 
+    /**
+     * Submit a batch of events to the Collector, or to Warden in socket mode.
+     *
+     * Any category is accepted. Categories missing from the Collector's
+     * contract (see EventCategories) are stored but never scored or published.
+     */
     public function submitEvents(array $events): bool
     {
         try {
@@ -679,6 +685,9 @@ class Client
 
     /**
      * Buffer an event for batched submission.
+     *
+     * Any category is accepted. Categories missing from the Collector's
+     * contract (see EventCategories) are stored but never scored or published.
      */
     public function bufferEvent(array $event): void
     {

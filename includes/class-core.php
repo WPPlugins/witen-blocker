@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-event-categories.php';
 require_once __DIR__ . '/class-client-ip-resolver.php';
 require_once __DIR__ . '/class-event-normalizer.php';
 require_once __DIR__ . '/class-request-classifier.php';
@@ -131,7 +132,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.54';
+	const PLUGIN_VERSION     = '0.6.55';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     /** Longest lockout Warden accepts from a WordPress caller (see Witen_Event_Normalizer). */
@@ -336,8 +337,9 @@ class Witen_Core {
 		// --- Spam prevention (honeypot + JS timestamp challenge) ---
 		// Works regardless of transport. Honeypot/JS fields are injected
 		// for all sites; comment spam events are sent when transport is available.
+		// Site owners who use another spam filter can turn it off entirely.
 		require_once __DIR__ . '/class-spam.php';
-		Witen_Spam::register();
+		Witen_Spam::register_if_enabled();
 
 		// --- Two-Factor Authentication (TOTP) ---
 		// Works regardless of transport. Adds TOTP field to login form
@@ -565,7 +567,7 @@ class Witen_Core {
     }
 
     private function shared_spam_enabled(): bool {
-        return ( $this->api_key !== '' || $this->using_socket ) && (bool) get_option( 'witen_shared_spam_enabled', true );
+        return ( $this->api_key !== '' || $this->using_socket ) && Witen_Spam::enabled() && (bool) get_option( 'witen_shared_spam_enabled', true );
     }
 
     /** @return array{status:string,count:int} */
@@ -1885,7 +1887,7 @@ class Witen_Core {
         if ( $mismatch !== null ) {
             $this->buffer_event( [
                 'source'         => 'wordpress-plugin',
-                'category'       => 'http_context_mismatch_' . $mismatch,
+                'category'       => Witen_Event_Categories::context_mismatch( $mismatch ),
                 'ip'             => $this->get_client_ip(),
                 'request_uri'    => $uri,
                 'request_method' => $method,
@@ -2405,6 +2407,12 @@ class Witen_Core {
     // ----------------------------------------------------------------
 
     /**
+     * Queue an event for the Collector, or for Warden in socket mode.
+     *
+     * Any category is accepted, including ones other code sends. Categories
+     * missing from the Collector's contract (see Witen_Event_Categories) are
+     * stored but never scored or published.
+     *
      * @return void
      * @param array<string,mixed> $event
      */

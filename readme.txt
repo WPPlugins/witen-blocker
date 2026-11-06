@@ -1,26 +1,18 @@
-=== Witen Blocker – Block AI Crawlers, Limit Login Attempts & 2FA ===
+=== Witen Blocker – Security, Firewall, Login Protection & AI Crawler Blocking ===
 Contributors: witenlabs
-Tags: block ai crawlers, ai crawlers, gptbot, limit login attempts, bot blocker
+Tags: security, firewall, limit login attempts, 2fa, block ai crawlers
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.54
+Stable tag: 0.6.55
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Block AI crawlers like GPTBot and ClaudeBot, one by one. Lock out password guessers, add 2FA, and stop comment spam. No account needed.
+Security firewall for WordPress: block attackers and bad bots, limit login attempts, add 2FA, scan for malware, and choose which AI crawlers get in.
 
 == Description ==
 
-Witen Blocker blocks or allows AI crawlers one by one, so you decide which ones can read your content. It also locks out bots guessing your password, adds two-factor sign-in, and stops comment spam. Protection starts the moment you activate it, with no account and no setup wizard.
-
-= Choose which AI crawlers read your site =
-
-Every recognized crawler gets its own allow or block switch. Welcome every AI crawler, block them all, or pick one by one. Nothing is blocked until you choose.
-
-Witen Blocker recognizes GPTBot, ChatGPT-User, OAI-SearchBot, ClaudeBot, PerplexityBot, Common Crawl, Meta-ExternalAgent, Amazonbot, and Applebot, plus the major search engines and ten uptime monitors, so a rule for one bot never catches the services you rely on.
-
-robots.txt states your preference; Witen Blocker enforces it. A crawler you block gets an HTTP 403. Crawlers are matched by their published network ranges as well as their user agent, so a scraper pretending to be Googlebot doesn't get Googlebot's pass.
+Witen Blocker is a security firewall for WordPress. It blocks attackers and known exploits, locks out bots guessing your password, adds two-factor sign-in, scans your files for malware, stops comment spam, and lets you choose which AI crawlers can read your content. Protection starts the moment you activate it, with no account and no setup wizard.
 
 = Lock out password guessers =
 
@@ -29,6 +21,14 @@ Five failed logins in five minutes locks the address out for an hour, and you ca
 = Block known WordPress exploits =
 
 Template traversal and comment exploit requests are refused before they reach the vulnerable WordPress code. No account needed.
+
+= Choose which AI crawlers read your site =
+
+Every recognized crawler gets its own allow or block switch. Welcome every AI crawler, block them all, or pick one by one. Nothing is blocked until you choose.
+
+Witen Blocker recognizes GPTBot, ChatGPT-User, OAI-SearchBot, ClaudeBot, PerplexityBot, Common Crawl, Meta-ExternalAgent, Amazonbot, and Applebot, plus the major search engines and ten uptime monitors, so a rule for one bot never catches the services you rely on.
+
+robots.txt states your preference; Witen Blocker enforces it. A crawler you block gets an HTTP 403. Crawlers are matched by their published network ranges as well as their user agent, so a scraper pretending to be Googlebot doesn't get Googlebot's pass.
 
 = Stop comment spam without a spam service =
 
@@ -152,6 +152,12 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 
 == Changelog ==
 
+= 0.6.55 =
+* Malware scans keep going when a folder or file can't be read, and keep every match they found. Before, one unreadable folder could stop the scan and lose its results.
+* The Security Scan page lists the paths it couldn't check as scan warnings, apart from malware results. Warnings are never sent as malware samples.
+* You can turn off Witen's comment spam protection in Settings, for example if Akismet or another plugin already filters your comments. It stays on by default. Turning it off removes the hidden comment-form fields and timing check, and stops the shared spammer list.
+* Bundle Witen SDK 1.8.2.
+
 = 0.6.54 =
 * The server rules page no longer gives your site a letter grade, on purpose. The grade rewarded rules that switch features off, such as blocking XML-RPC, which breaks Jetpack and the WordPress mobile apps, and it dropped whenever we added a rule. It now shows how many recommended rules are on.
 * Recommended rules have no real downside for a normal site. "Turn on recommended rules" replaces "Enable All" and never turns on an optional rule.
@@ -182,6 +188,9 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
+
+= 0.6.55 =
+Malware scans finish even when some files can't be read, and you can turn off comment spam protection in Settings. Settings, 2FA, and connection details are preserved.
 
 = 0.6.54 =
 The server rules page drops its letter grade and adds a rule that blocks the WordPress upgrade folder; a notice offers to turn it on. Settings, 2FA, and connection details are preserved.

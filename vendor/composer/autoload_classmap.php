@@ -14,6 +14,7 @@ return array(
     'Witen\\DecisionReceipt' => $vendorDir . '/witen/witen-php/src/DecisionReceipt.php',
     'Witen\\DeliveryBatch' => $vendorDir . '/witen/witen-php/src/DeliveryBatch.php',
     'Witen\\DeliveryPolicy' => $vendorDir . '/witen/witen-php/src/DeliveryPolicy.php',
+    'Witen\\EventCategories' => $vendorDir . '/witen/witen-php/src/EventCategories.php',
     'Witen\\EventQueue' => $vendorDir . '/witen/witen-php/src/EventQueue.php',
     'Witen\\ReceiptQueue' => $vendorDir . '/witen/witen-php/src/ReceiptQueue.php',
     'Witen\\ReportedOutcome' => $vendorDir . '/witen/witen-php/src/ReportedOutcome.php',

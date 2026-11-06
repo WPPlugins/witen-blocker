@@ -7,6 +7,8 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-event-categories.php';
+
 final class Witen_Request_Classifier {
     public const BATCH_EXPLOIT_REASON = 'wordpress_batch_endpoint_exploit';
     public const TEMPLATE_TRAVERSAL_REASON = 'wordpress_template_path_traversal';
@@ -34,13 +36,13 @@ final class Witen_Request_Classifier {
     public static function not_found_probe_category( string $uri ): ?string {
         $portable = ( new \Witen\Security\RequestClassifier( [ 'wordpress' ] ) )->probeCategory( $uri );
         if ( $portable === 'git_access' ) {
-            return 'http_git_access';
+            return Witen_Event_Categories::HTTP_GIT_ACCESS;
         }
         if ( $portable === 'webshell_probe' ) {
-            return 'http_webshell_probe';
+            return Witen_Event_Categories::HTTP_WEBSHELL_PROBE;
         }
         if ( $portable === 'sensitive_file_probe' ) {
-            return 'http_404_probe';
+            return Witen_Event_Categories::HTTP_404_PROBE;
         }
         $path = self::normalized_path( $uri );
         foreach ( [
@@ -51,7 +53,7 @@ final class Witen_Request_Classifier {
             '/config/', '/backup/',
         ] as $needle ) {
             if ( preg_match( '#(?:^|/)' . preg_quote( $needle, '#' ) . '#i', $path ) ) {
-                return 'http_404_probe';
+                return Witen_Event_Categories::HTTP_404_PROBE;
             }
         }
         return null;

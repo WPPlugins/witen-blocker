@@ -17,6 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 class Witen_Spam {
 
     // Option keys.
+    const OPTION_ENABLED      = 'witen_comment_spam_enabled';
     const OPTION_SPAM_BLOCKED = 'witen_spam_blocked';
     const OPTION_SPAM_BY_DATE = 'witen_spam_by_date';
 
@@ -33,7 +34,27 @@ class Witen_Spam {
     // ----------------------------------------------------------------
 
     /**
-     * Register spam prevention hooks. Called from Core constructor.
+     * Whether Witen filters comments for spam. On unless the site owner turns
+     * it off, for example to rely on Akismet or another spam filter.
+     */
+    public static function enabled(): bool {
+        return (bool) get_option( self::OPTION_ENABLED, true );
+    }
+
+    /**
+     * Register the comment hooks unless the site owner turned protection
+     * off. Returns whether they were registered. Called from Core.
+     */
+    public static function register_if_enabled(): bool {
+        if ( ! self::enabled() ) {
+            return false;
+        }
+        self::register();
+        return true;
+    }
+
+    /**
+     * Register spam prevention hooks.
      */
     public static function register(): void {
         // Inject honeypot and JS into comment form.

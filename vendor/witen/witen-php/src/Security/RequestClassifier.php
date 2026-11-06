@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace Witen\Security;
 
+use Witen\EventCategories;
+
 final class RequestClassifier
 {
     /**
@@ -59,15 +61,15 @@ final class RequestClassifier
         $query = strtolower(rawurldecode((string) (parse_url(substr($uri, 0, 4096), PHP_URL_QUERY) ?: '')));
         $findings = [];
         if ($this->contains($path, ['/.git/', '/.env', '/.aws/', '/.docker/', '/config.php', '/settings.php', '/web.config']))
-            $findings[] = $this->finding('sensitive_file_probe', 'high', 'Sensitive configuration or repository path');
+            $findings[] = $this->finding(EventCategories::SENSITIVE_FILE_PROBE, 'high', 'Sensitive configuration or repository path');
         if (str_contains($path, '../') || str_contains(rawurldecode($path), '../'))
-            $findings[] = $this->finding('path_traversal', 'high', 'Directory traversal sequence');
+            $findings[] = $this->finding(EventCategories::PATH_TRAVERSAL, 'high', 'Directory traversal sequence');
         if ($this->contains($query, ['union select', 'sleep(', 'benchmark(', '../', '<script', 'php://']))
-            $findings[] = $this->finding('malicious_input', 'high', 'Exploit-shaped query input');
+            $findings[] = $this->finding(EventCategories::MALICIOUS_INPUT, 'high', 'Exploit-shaped query input');
         if ($this->isWebshellProbe($uri))
-            $findings[] = $this->finding('webshell_probe', 'high', 'Executable file in a commonly writable path');
+            $findings[] = $this->finding(EventCategories::WEBSHELL_PROBE, 'high', 'Executable file in a commonly writable path');
         $stack = $this->contextMismatch($method, $uri, false);
-        if ($stack !== null) $findings[] = $this->finding('context_mismatch', 'medium', ucfirst($stack) . ' endpoint requested from a different application stack', $stack);
+        if ($stack !== null) $findings[] = $this->finding(EventCategories::CONTEXT_MISMATCH, 'medium', ucfirst($stack) . ' endpoint requested from a different application stack', $stack);
         $bot = $this->bot($userAgent);
         if ($bot !== null) $findings[] = $bot;
         return $findings;
@@ -111,10 +113,10 @@ final class RequestClassifier
     {
         $agent = strtolower(substr($userAgent, 0, 1000));
         foreach ([
-            'bot_attack_tool' => ['high', 'Known security scanning tool', ['sqlmap','nikto','masscan','zgrab','nuclei','gobuster','dirbuster','acunetix']],
-            'bot_ai_crawler' => ['medium', 'AI crawler identity claimed by User-Agent', ['gptbot','claudebot','anthropic-ai','ccbot','bytespider','google-extended']],
-            'bot_search_crawler' => ['low', 'Search crawler identity is unverified', ['googlebot','bingbot','duckduckbot','yandexbot','baiduspider']],
-            'bot_automation' => ['low', 'Generic automated HTTP client', ['curl/','wget/','python-requests','go-http-client','libwww-perl']],
+            EventCategories::BOT_ATTACK_TOOL => ['high', 'Known security scanning tool', ['sqlmap','nikto','masscan','zgrab','nuclei','gobuster','dirbuster','acunetix']],
+            EventCategories::BOT_AI_CRAWLER => ['medium', 'AI crawler identity claimed by User-Agent', ['gptbot','claudebot','anthropic-ai','ccbot','bytespider','google-extended']],
+            EventCategories::BOT_SEARCH_CRAWLER => ['low', 'Search crawler identity is unverified', ['googlebot','bingbot','duckduckbot','yandexbot','baiduspider']],
+            EventCategories::BOT_AUTOMATION => ['low', 'Generic automated HTTP client', ['curl/','wget/','python-requests','go-http-client','libwww-perl']],
         ] as $category => [$confidence, $reason, $names]) {
             foreach ($names as $name) if (str_contains($agent, $name)) return $this->finding($category, $confidence, $reason, rtrim($name, '/'));
         }
