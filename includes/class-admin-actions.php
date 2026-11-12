@@ -293,8 +293,11 @@ final class Witen_Admin_Actions {
 
     /** @return array{0:string,1:string} */
     public function save_login_slug( string $slug ): array {
-        if ( $slug !== '' && ! preg_match( '/^[a-zA-Z0-9_-]+$/', $slug ) ) {
-            return [ 'error', 'Login slug can only contain letters, numbers, hyphens, and underscores.' ];
+        if ( $slug !== '' ) {
+            $refusal = Witen_Core::login_slug_refusal( $slug );
+            if ( $refusal !== null ) {
+                return [ 'error', $refusal ];
+            }
         }
         if ( $slug === '' ) {
             delete_option( 'witen_login_slug' );
@@ -304,19 +307,84 @@ final class Witen_Admin_Actions {
         return [ 'success', 'Login page settings saved.' ];
     }
 
-    /** @return array{0:string,1:string} */
+    /** How audit entries name the admin screens, next to the Abilities API's "abilities_api". */
+    const VIA = 'admin';
+
+    /**
+     * Block one address, unless that would lock out the administrator doing it: the address
+     * this request comes from, or one this user signed in from in the last 30 days. An address
+     * another administrator signed in from is blocked, because that is how a hijacked account
+     * is shut out, and the notice and audit entry say so.
+     *
+     * @return array{0:string,1:string}
+     */
     public function block_ip( Witen_Core $core, string $ip ): array {
-        if ( $core->block_ip( $ip ) ) {
-            return [ 'success', "IP {$ip} blocked." ];
+        // The canonical form is what requests are matched against; ::ffff:a.b.c.d would never match.
+        $target = Witen_Network_Address::canonical( $ip );
+        if ( $target === null ) {
+            return [ 'error', "Invalid IP: {$ip}." ];
+        }
+        $user_id = get_current_user_id();
+        $risk    = $core->lockout_risk( $target, $user_id );
+        if ( $risk === 'connection' ) {
+            return [ 'error', "{$target} is the address you are connected from. Blocking it would lock you out of this site." ];
+        }
+        if ( $risk === 'admin_sign_in' ) {
+            return [ 'error', "You signed in from {$target} in the last 30 days. Blocking it could lock you out of this site, so Witen Blocker did not block it." ];
+        }
+        $refusal = $core->block_ip_refusal( $target );
+        if ( $refusal === Witen_Core::BLOCK_REFUSED_SHARED_EDGE ) {
+            return [ 'error', "Witen did not block {$target}. It is a CDN or proxy address that many of your visitors share, and blocking it would lock all of them out. Block the visitor's own address instead." ];
+        }
+        $other = $core->other_admin_sign_in_time( $target, $user_id );
+        if ( $refusal === null && $core->block_ip( $target ) ) {
+            if ( $other === null ) {
+                $core->audit_address_change( 'admin_block', "Blocked {$target} from the admin screens", $target, self::VIA );
+                return [ 'success', "IP {$target} blocked." ];
+            }
+            $date = gmdate( 'Y-m-d', $other );
+            $core->audit_address_change( 'admin_block', "Blocked {$target} from the admin screens; an administrator signed in from it on {$date}", $target, self::VIA, [ 'administrator_sign_in' => $date ] );
+            return [ 'warning', "IP {$target} blocked. An administrator signed in from this address on {$date} (UTC). If that was a colleague, they can no longer reach this site from it." ];
         }
         return [ 'error', "Invalid IP: {$ip}." ];
     }
 
     /** @return array{0:string,1:string} */
     public function unblock_ip( Witen_Core $core, string $ip ): array {
+        $ip = Witen_Network_Address::canonical( $ip ) ?? $ip;
+        $before = self::block_state( $core, $ip );
+        $notice = $this->lift_block( $core, $ip );
+        if ( $before !== self::block_state( $core, $ip ) ) {
+            $core->audit_address_change( 'admin_unblock', "Unblocked {$ip} from the admin screens", $ip, self::VIA );
+        }
+        return $notice;
+    }
+
+    /**
+     * What blocks one address right now, to tell a real change from a no-op.
+     *
+     * @return array{0:bool,1:bool,2:bool} A block placed here, any block including the feed's, and a lockout held here.
+     */
+    private static function block_state( Witen_Core $core, string $ip ): array {
+        return [ $core->is_manual_block( $ip ), isset( $core->get_bad_ips()[ $ip ] ), $core->local_ban_until( $ip ) !== null ];
+    }
+
+    /** @return array{0:string,1:string} */
+    private function lift_block( Witen_Core $core, string $ip ): array {
+        // Without Warden the site is the only owner of a sign-in lockout, and Unblock ends it.
+        $lockout = ! $core->is_using_socket() && $core->lift_local_ban( $ip ) ? ' Its lockout on this site is lifted too.' : '';
         if ( ! $core->is_using_socket() ) {
             $core->unblock_ip( $ip );
-            return [ 'success', "IP {$ip} removed from blocklist." ];
+            if ( isset( $core->get_unblocked_here()[ $ip ] ) ) {
+                return [ 'success', "IP {$ip} unblocked here. It stays on the Witen feed, and this site keeps letting it through until you block it again.{$lockout}" ];
+            }
+            return [ 'success', "IP {$ip} removed from blocklist.{$lockout}" ];
+        }
+        // A lockout this site holds itself (a visitor behind a CDN, or one Warden had not
+        // received yet) is this site's to lift. Warden's own ban is not, and the notice says so.
+        if ( $core->lift_local_ban( $ip ) ) {
+            $core->unblock_ip( $ip );
+            return [ 'warning', "Lifted the lockout this site held for {$ip}. WordPress cannot lift a ban at the server's firewall. If Warden also holds this address, run on the server: sudo warden unban {$ip}" ];
         }
         $firewall = $core->is_firewall_enforced( $ip );
         if ( $core->unblock_ip( $ip ) ) {
@@ -338,6 +406,8 @@ final class Witen_Admin_Actions {
     /** @return array{0:string,1:string} */
     public function allowlist_ip( Witen_Core $core, string $ip, string $label = '' ): array {
         if ( $core->allowlist_ip( $ip, $label ) ) {
+            $ip = Witen_Network_Address::canonical( $ip ) ?? $ip;
+            $core->audit_address_change( 'admin_allowlist', "Allowlisted {$ip} from the admin screens", $ip, self::VIA, [ 'label' => $label ] );
             return [ 'success', "IP {$ip} added to allowlist." ];
         }
         return [ 'error', "Invalid IP: {$ip}." ];
@@ -345,7 +415,10 @@ final class Witen_Admin_Actions {
 
     /** @return array{0:string,1:string} */
     public function unallowlist_ip( Witen_Core $core, string $ip ): array {
-        $core->unallowlist_ip( $ip );
+        $ip = Witen_Network_Address::canonical( $ip ) ?? $ip;
+        if ( $core->unallowlist_ip( $ip ) ) {
+            $core->audit_address_change( 'admin_unallowlist', "Removed {$ip} from the allowlist from the admin screens", $ip, self::VIA );
+        }
         return [ 'success', "IP {$ip} removed from allowlist." ];
     }
 
@@ -354,10 +427,10 @@ final class Witen_Admin_Actions {
      * @return array{0:string,1:string}
      */
     public function bulk( Witen_Core $core, string $action, string $context, array $ips ): array {
-        $ips = array_values( array_unique( array_filter(
-            $ips,
-            static fn ( $ip ): bool => is_string( $ip ) && filter_var( $ip, FILTER_VALIDATE_IP ) !== false
-        ) ) );
+        $ips = array_values( array_unique( array_filter( array_map(
+            static fn ( $ip ): ?string => is_string( $ip ) && filter_var( $ip, FILTER_VALIDATE_IP ) !== false ? Witen_Network_Address::canonical( $ip ) : null,
+            $ips
+        ), 'is_string' ) ) );
 
         if ( $action === '' || $ips === [] ) {
             return [ 'error', 'No IPs selected.' ];
@@ -366,10 +439,16 @@ final class Witen_Admin_Actions {
         if ( $action === 'unblock' || $action === 'unallowlist' ) {
             $kept = 0;
             foreach ( $ips as $ip ) {
+                $before = $context === 'allowlist' ? null : self::block_state( $core, $ip );
                 if ( $context === 'allowlist' ) {
-                    $core->unallowlist_ip( $ip );
+                    if ( $core->unallowlist_ip( $ip ) ) {
+                        $core->audit_address_change( 'admin_unallowlist', "Removed {$ip} from the allowlist from the admin screens", $ip, self::VIA, [ 'bulk' => true ] );
+                    }
                 } elseif ( ! $core->unblock_ip( $ip ) && $core->is_firewall_enforced( $ip ) ) {
                     ++$kept;
+                }
+                if ( $before !== null && $before !== self::block_state( $core, $ip ) ) {
+                    $core->audit_address_change( 'admin_unblock', "Unblocked {$ip} from the admin screens", $ip, self::VIA, [ 'bulk' => true ] );
                 }
             }
             if ( $kept > 0 ) {
@@ -385,7 +464,9 @@ final class Witen_Admin_Actions {
 
         if ( $action === 'allowlist' ) {
             foreach ( $ips as $ip ) {
-                $core->allowlist_ip( $ip, 'Bulk blocklist exception' );
+                if ( $core->allowlist_ip( $ip, 'Bulk blocklist exception' ) ) {
+                    $core->audit_address_change( 'admin_allowlist', "Allowlisted {$ip} from the admin screens", $ip, self::VIA, [ 'label' => 'Bulk blocklist exception', 'bulk' => true ] );
+                }
             }
             return [ 'success', count( $ips ) . ' IPs added to allowlist.' ];
         }

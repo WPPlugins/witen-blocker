@@ -114,10 +114,11 @@ final class Witen_Event_Normalizer {
 		$event['classifier_hits'] = $this->semantic_evidence( $event['classifier_hits'] ?? [] );
 		if ( isset( $event['enforcement_request'] ) ) {
 			$request = is_array( $event['enforcement_request'] ) ? $event['enforcement_request'] : [];
-			if ( ( $request['action'] ?? '' ) !== 'block' || ( $request['reason'] ?? '' ) !== 'wordpress_login_threshold' ) {
+			$reason = $request['reason'] ?? '';
+			if ( ( $request['action'] ?? '' ) !== 'block' || ! in_array( $reason, [ 'wordpress_login_threshold', 'wordpress_signup_threshold', 'wordpress_probe_threshold' ], true ) ) {
 				unset( $event['enforcement_request'] );
 			} else {
-				$event['enforcement_request'] = [ 'action' => 'block', 'reason' => 'wordpress_login_threshold', 'duration_sec' => max( 1, min( 86400, (int) ( $request['duration_sec'] ?? 3600 ) ) ), 'confidence' => 1.0 ];
+				$event['enforcement_request'] = [ 'action' => 'block', 'reason' => $reason, 'duration_sec' => max( 1, min( 86400, (int) ( $request['duration_sec'] ?? 3600 ) ) ), 'confidence' => 1.0 ];
 			}
 		}
         return $event;

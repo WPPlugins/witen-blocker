@@ -345,7 +345,7 @@ class Witen_Htaccess_Hardening {
     }
 
     /** The home page's HTTP status as this server sees it, or null when the site cannot reach itself. */
-    private static function site_status(): ?int {
+    public static function site_status(): ?int {
         if ( self::$site_probe !== null ) {
             return ( self::$site_probe )();
         }
@@ -410,11 +410,65 @@ class Witen_Htaccess_Hardening {
      * without FollowSymLinks refuses every request with 403. A site that already
      * failed, or that cannot reach itself, cannot be judged and is not.
      */
-    private static function broke_site( ?int $before, ?int $after ): bool {
+    public static function broke_site( ?int $before, ?int $after ): bool {
         if ( $before === null || $before >= 400 || $after === null ) {
             return false;
         }
         return $after === 403 || $after >= 500;
+    }
+
+    /**
+     * Make one change to a .htaccess file between two checks of the home page, and put the
+     * previous file back when the change failed or stopped the site loading.
+     *
+     * The off-site restore, the editor, and the blocklist rules all write through here, so
+     * each gets the check the hardening rules have: a page that loaded before the write and
+     * answers 403 or 5xx after it was broken by the write. The previous bytes are held in
+     * memory, so the rollback does not depend on a backup file surviving.
+     *
+     * @param callable(): bool $write Makes the change and returns whether the file now holds it.
+     * @return array{written: bool, checked: bool, rolled_back: bool, error: string}
+     *     written: the change is in place. checked: the site was seen loading before and after.
+     *     rolled_back: the previous file is in place after a failure. error: '', 'unreadable'
+     *     (nothing was attempted), 'write_failed', or 'site_broke'.
+     */
+    public static function write_with_site_check( string $htaccess, callable $write ): array {
+        $result = [ 'written' => false, 'checked' => false, 'rolled_back' => false, 'error' => '' ];
+        clearstatcache( true, $htaccess );
+        $existed = file_exists( $htaccess );
+        $previous = $existed ? @file_get_contents( $htaccess ) : '';
+        if ( is_link( $htaccess ) || ! is_string( $previous ) ) {
+            $result['error'] = 'unreadable';
+            return $result;
+        }
+        $before = self::site_status();
+        $ok = (bool) $write();
+        clearstatcache( true, $htaccess );
+        $after = $ok ? self::site_status() : null;
+        if ( $ok && ! self::broke_site( $before, $after ) ) {
+            $result['written'] = true;
+            $result['checked'] = $before !== null && $before < 400 && $after !== null;
+            return $result;
+        }
+        $result['error'] = $ok ? 'site_broke' : 'write_failed';
+        $result['rolled_back'] = self::put_back( $htaccess, $existed, $previous );
+        return $result;
+    }
+
+    /** Leave $htaccess as it was before a write: the previous bytes, or no file at all. */
+    private static function put_back( string $htaccess, bool $existed, string $previous ): bool {
+        if ( ! $existed ) {
+            if ( file_exists( $htaccess ) ) {
+                wp_delete_file( $htaccess );
+                clearstatcache( true, $htaccess );
+            }
+            return ! file_exists( $htaccess );
+        }
+        if ( @file_get_contents( $htaccess ) === $previous ) {
+            return true;
+        }
+        // phpcs:ignore PluginCheck.CodeAnalysis.WriteFile.ABSPATHDetected -- puts the previous .htaccess back after a failed check.
+        return @file_put_contents( $htaccess, $previous, LOCK_EX ) === strlen( $previous );
     }
 
     /**

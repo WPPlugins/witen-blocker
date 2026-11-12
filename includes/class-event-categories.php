@@ -18,6 +18,7 @@ final class Witen_Event_Categories {
     public const HTTP_COMMENT_SPAM = 'http_comment_spam';
     public const HTTP_FAKE_CRAWLER = 'http_fake_crawler';
     public const HTTP_GIT_ACCESS = 'http_git_access';
+    public const HTTP_REGISTRATION_SPAM = 'http_registration_spam';
     public const HTTP_USER_REGISTERED = 'http_user_registered';
     public const HTTP_WEBSHELL_PROBE = 'http_webshell_probe';
     public const HTTP_WORDPRESS_2FA_FAILED = 'http_wordpress_2fa_failed';
@@ -55,6 +56,7 @@ final class Witen_Event_Categories {
             self::HTTP_COMMENT_SPAM,
             self::HTTP_FAKE_CRAWLER,
             self::HTTP_GIT_ACCESS,
+            self::HTTP_REGISTRATION_SPAM,
             self::HTTP_USER_REGISTERED,
             self::HTTP_WEBSHELL_PROBE,
             self::HTTP_WORDPRESS_2FA_FAILED,

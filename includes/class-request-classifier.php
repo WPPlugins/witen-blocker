@@ -60,6 +60,130 @@ final class Witen_Request_Classifier {
     }
 
     /**
+     * Sec-Fetch-Dest values a browser sends for a page's subresources. Navigations
+     * (document, iframe), scripted fetches (empty), and workers are not here.
+     */
+    private const SUBRESOURCE_FETCH_DESTINATIONS = [
+        'image', 'style', 'script', 'font', 'audio', 'video', 'track', 'object', 'embed', 'manifest',
+    ];
+
+    /** Sec-Fetch-Site values a browser sends for a request started by a page of this site. */
+    private const OWN_SITE_FETCH_SITES = [ 'same-origin', 'same-site' ];
+
+    /** File extensions a web server hands out as-is and never executes. */
+    private const STATIC_ASSET_EXTENSIONS = [
+        'jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'svg', 'ico', 'bmp',
+        'css', 'js', 'mjs', 'map',
+        'woff', 'woff2', 'ttf', 'otf', 'eot',
+        'mp4', 'webm', 'mp3', 'ogg', 'wav', 'pdf',
+    ];
+
+    /**
+     * Extensions that mark code, secrets, dumps, or archives. One of these anywhere
+     * in a path ("dump.sql.png", "run.cgi/x.jpg") rules out the static-asset
+     * exemption. The PHP family (".php", ".php7", ".phtml", ".phar") is matched
+     * as a prefix by probe_path_is_static_asset().
+     */
+    private const RISKY_EXTENSIONS = [
+        'cgi', 'pl', 'py', 'rb', 'sh', 'asp', 'aspx', 'jsp', 'exe',
+        'env', 'ini', 'yml', 'yaml', 'sql', 'sqlite', 'pem', 'key',
+        'bak', 'old', 'orig', 'save', 'swp',
+        'zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar',
+        'git', 'svn',
+    ];
+
+    private const FETCH_HEADER_MAX_BYTES = 64;
+
+    /**
+     * Decide whether a suspicious 404 may count toward a probe lockout or
+     * trigger an immediate probe ban. The event is reported either way; this
+     * only answers "may this request get its sender banned?".
+     *
+     * It may not when any of these holds:
+     *  - the user is signed in;
+     *  - the browser says another site caused the request (Sec-Fetch-Site: cross-site);
+     *  - the browser says it is loading a subresource (Sec-Fetch-Dest: image, style, ...);
+     *  - the browser says a script on one of this site's own pages made the
+     *    request (Sec-Fetch-Dest: empty with Sec-Fetch-Site: same-origin or
+     *    same-site), for example a theme script calling a removed /wp-json/ route;
+     *  - the path names a static asset (see probe_path_is_static_asset()).
+     *
+     * A typed or bookmarked address (Sec-Fetch-Site: none) and a navigation
+     * (Sec-Fetch-Dest: document, iframe) from this site still count.
+     *
+     * Trade-off: a scanner can send these headers, or ask for "x.jpg", and never
+     * be banned by this rule; its request is still a 404 and still reported. The
+     * other failure is worse: three broken images would ban every visitor to a page.
+     *
+     * Header values are compared whole and case-insensitively after trimming
+     * whitespace. A missing, empty, overlong, or unknown value is "no browser
+     * hint" and exempts nothing.
+     */
+    public static function probe_may_count_toward_lockout( string $uri, string $fetch_dest, string $fetch_site, bool $logged_in ): bool {
+        if ( $logged_in ) {
+            return false;
+        }
+        $site = self::fetch_header_token( $fetch_site );
+        $dest = self::fetch_header_token( $fetch_dest );
+        if ( $site === 'cross-site' ) {
+            return false;
+        }
+        if ( in_array( $dest, self::SUBRESOURCE_FETCH_DESTINATIONS, true ) ) {
+            return false;
+        }
+        if ( $dest === 'empty' && in_array( $site, self::OWN_SITE_FETCH_SITES, true ) ) {
+            return false;
+        }
+        return ! self::probe_path_is_static_asset( $uri );
+    }
+
+    /**
+     * True when the request path names a static asset. The final path segment's
+     * extension decides ("/x.jpg/shell.php" is a PHP request), the query string
+     * is ignored, and matching is case-insensitive on the decoded path.
+     *
+     * Deliberately strict, because this is the one exemption that needs no
+     * browser header:
+     *  - a risky extension anywhere in the path is never static: "shell.php.jpg",
+     *    "shell.php/x.jpg" (servers can run that as shell.php with PATH_INFO),
+     *    "dump.sql.png";
+     *  - a hidden file or folder anywhere in the path is never static:
+     *    "/.git/logo.png", "/.env.png";
+     *  - control characters or a URI too long to read whole are never static.
+     */
+    public static function probe_path_is_static_asset( string $uri ): bool {
+        if ( strlen( $uri ) > 4096 ) {
+            return false;
+        }
+        $path = self::normalized_path( $uri );
+        if ( preg_match( '/[\x00-\x1f\x7f]/', $path ) === 1 || str_contains( $path, '/.' ) ) {
+            return false;
+        }
+        // Prefix match: ".php" also covers ".php7" and a ".php" glued to what follows.
+        if ( str_contains( $path, '.php' ) || str_contains( $path, '.pht' ) || str_contains( $path, '.phar' ) ) {
+            return false;
+        }
+        if ( preg_match( '#\.(?:' . implode( '|', self::RISKY_EXTENSIONS ) . ')(?![a-z0-9])#', $path ) === 1 ) {
+            return false;
+        }
+        $slash   = strrpos( $path, '/' );
+        $segment = $slash === false ? $path : substr( $path, $slash + 1 );
+        $dot     = strrpos( $segment, '.' );
+        if ( $dot === false || $dot === 0 ) {
+            return false;
+        }
+        return in_array( substr( $segment, $dot + 1 ), self::STATIC_ASSET_EXTENSIONS, true );
+    }
+
+    /** Lower-case header value without surrounding whitespace; empty when missing or overlong. */
+    private static function fetch_header_token( string $value ): string {
+        if ( strlen( $value ) > self::FETCH_HEADER_MAX_BYTES ) {
+            return '';
+        }
+        return strtolower( trim( $value, " \t\r\n" ) );
+    }
+
+    /**
      * Identify request shapes belonging to an application stack that cannot
      * be served by this WordPress property. Returns the probed stack name.
      */
@@ -126,22 +250,58 @@ final class Witen_Request_Classifier {
             return null;
         }
         $path = self::normalized_path( $uri );
-        if ( rtrim( $path, '/' ) === '/wp-json/wp/v2/users' ) {
+        $params = [];
+        // Bounded twice: PHP warns past max_input_vars (1000 by default), and a visitor chooses the query.
+        $query = substr( self::query_string( $uri ), 0, 4096 );
+        parse_str( substr_count( $query, '&' ) < 500 ? $query : '', $params );
+        // The REST users collection or one user, under any site path, with pretty or plain
+        // permalinks (/wp-json/..., /index.php/wp-json/..., ?rest_route=...). /users/me is the
+        // signed-in visitor asking about themselves and names nobody.
+        $route = is_string( $params['rest_route'] ?? null ) ? self::normalized_path( $params['rest_route'] ) : '';
+        if ( $route === '' && preg_match( '#/wp-json(/wp/v2/users(?:/.*)?)$#', $path, $match ) === 1 ) {
+            $route = $match[1];
+        }
+        if ( self::rest_route_lists_users( $route ) ) {
             return 'rest_users';
         }
-        if ( $path !== '/' ) {
-            return null;
+        // The user sitemap lists every author's address.
+        if ( preg_match( '#/wp-sitemap-users-\d+\.xml$#', $path ) === 1 || ( $params['sitemap'] ?? null ) === 'users' ) {
+            return 'user_sitemap';
         }
-        $query = self::query_string( $uri );
-        if ( $query === '' ) {
-            return null;
+        // A user's number in the author query, on any front-end path. WordPress answers with
+        // that user's archive, or a redirect to it, and both carry the user's name.
+        if ( self::author_query_names_a_number( $params['author'] ?? null ) && ! str_contains( $path, '/wp-admin/' ) && ! str_contains( $path, '/wp-json/' ) && $route === '' ) {
+            return 'author_query';
         }
-        parse_str( $query, $params );
-        if ( ! isset( $params['author'] ) || ! is_scalar( $params['author'] ) ) {
-            return null;
+        return null;
+    }
+
+    /** Whether a REST route (as WordPress names it, such as "/wp/v2/users/3") reads the users list or one user. */
+    public static function rest_route_lists_users( string $route ): bool {
+        $route = rtrim( strtolower( $route ), '/' );
+        return preg_match( '#^/wp/v2/users(?:/.*)?$#', $route ) === 1 && preg_match( '#^/wp/v2/users/me(?:/.*)?$#', $route ) !== 1;
+    }
+
+    /**
+     * Whether an author query value asks for users by number: "1", "002", "1,2", "-1", or a
+     * list of those (author[]=1). A name ("alice") is not a number and is not this.
+     *
+     * @param mixed $author
+     */
+    public static function author_query_names_a_number( $author ): bool {
+        $values = is_array( $author ) ? $author : [ $author ];
+        if ( count( $values ) > 50 ) {
+            return true; // Nobody lists fifty authors by hand.
         }
-        $author = trim( (string) $params['author'] );
-        return $author !== '' && ctype_digit( $author ) ? 'author_query' : null;
+        foreach ( $values as $value ) {
+            if ( is_array( $value ) ) {
+                return true; // author[][]=1 is not a name either.
+            }
+            if ( is_scalar( $value ) && preg_match( '/\A\s*-?\d+(?:\s*,\s*-?\d+)*\s*\z/', (string) $value ) === 1 ) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static function normalized_path( string $uri ): string {

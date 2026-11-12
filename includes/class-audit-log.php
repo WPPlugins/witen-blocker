@@ -13,6 +13,20 @@ class Witen_Audit_Log {
 
     const TABLE_NAME = 'witen_audit_log';
 
+    /** Rows older than this are deleted by background maintenance. */
+    const RETENTION_DAYS = 90;
+    /** Most rows kept, whatever their age. An attack can write thousands a day. */
+    const MAX_ROWS = 50000;
+    /** Rows deleted per statement, so one prune never holds the table for long. */
+    const PRUNE_BATCH = 5000;
+    /** Statements per prune. What is left waits for the next maintenance run. */
+    const PRUNE_MAX_BATCHES = 10;
+    /** A finished prune is not repeated for this long. */
+    const PRUNE_INTERVAL_SEC = DAY_IN_SECONDS;
+    const PRUNE_OPTION = 'witen_audit_log_pruned';
+    /** Rows shown per page of the activity log. */
+    const PAGE_SIZE = 50;
+
     private static function get_table_name(): string {
         global $wpdb;
         if ( ! isset( $wpdb ) ) {
@@ -83,7 +97,10 @@ class Witen_Audit_Log {
         global $wpdb;
 
         $ip       = self::extract_ip();
-        $username = $context['username'] ?? '';
+        // A caller that says nothing about who acted gets the signed-in user, so a settings change
+        // names the administrator who made it. A caller that passes a username, even an empty one
+        // (a failed sign-in for a name that is not an account), is taken at its word.
+        $username = array_key_exists( 'username', $context ) ? (string) $context['username'] : self::signed_in_login();
         $severity = $context['severity'] ?? 'info';
 
         unset( $context['username'], $context['severity'] );
@@ -105,6 +122,15 @@ class Witen_Audit_Log {
         );
     }
 
+    /** The signed-in user's login name, or '' for a visitor, a cron run, or WP-CLI without a user. */
+    private static function signed_in_login(): string {
+        if ( ! function_exists( 'wp_get_current_user' ) ) {
+            return '';
+        }
+        $user = wp_get_current_user();
+        return $user instanceof \WP_User && $user->ID > 0 ? (string) $user->user_login : '';
+    }
+
     /**
      * Get paginated events ordered by newest first.
      *
@@ -118,10 +144,12 @@ class Witen_Audit_Log {
             return [];
         }
         global $wpdb;
+        $limit  = max( 1, min( 500, $limit ) );
+        $offset = max( 0, $offset );
 
         if ( $type !== '' ) {
             $query = $wpdb->prepare(
-                'SELECT * FROM %i WHERE event_type = %s ORDER BY created_at DESC LIMIT %d OFFSET %d',
+                'SELECT * FROM %i WHERE event_type = %s ORDER BY id DESC LIMIT %d OFFSET %d',
                 self::get_table_name(),
                 $type,
                 $limit,
@@ -129,7 +157,7 @@ class Witen_Audit_Log {
             );
         } else {
             $query = $wpdb->prepare(
-                'SELECT * FROM %i ORDER BY created_at DESC LIMIT %d OFFSET %d',
+                'SELECT * FROM %i ORDER BY id DESC LIMIT %d OFFSET %d',
                 self::get_table_name(),
                 $limit,
                 $offset
@@ -183,6 +211,99 @@ class Witen_Audit_Log {
             self::get_table_name(),
             $days
         ) );
+    }
+
+    /**
+     * The event types that have rows, for the activity log's filter.
+     *
+     * @return list<string>
+     */
+    public static function get_types(): array {
+        if ( ! self::has_db() ) {
+            return [];
+        }
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- administrator screen, indexed column
+        $rows = $wpdb->get_results( $wpdb->prepare( 'SELECT DISTINCT event_type FROM %i ORDER BY event_type LIMIT 200', self::get_table_name() ), ARRAY_A );
+        $types = [];
+        foreach ( is_array( $rows ) ? $rows : [] as $row ) {
+            if ( is_array( $row ) && is_string( $row['event_type'] ?? null ) && $row['event_type'] !== '' ) {
+                $types[] = $row['event_type'];
+            }
+        }
+        return $types;
+    }
+
+    /**
+     * Keep the log to RETENTION_DAYS and MAX_ROWS. Called from background maintenance; does
+     * nothing if it finished within PRUNE_INTERVAL_SEC. Deletes in batches and stops after
+     * PRUNE_MAX_BATCHES, leaving the rest for the next run, so the first prune of a table that
+     * grew for years cannot stall the site.
+     *
+     * @return int Rows deleted.
+     */
+    public static function prune(): int {
+        if ( ! self::has_db() ) {
+            return 0;
+        }
+        $now  = time();
+        $last = get_option( self::PRUNE_OPTION, 0 );
+        $last = is_numeric( $last ) ? (int) $last : 0;
+        // A time in the future is not a reason to wait.
+        if ( $last <= $now && $now - $last < self::PRUNE_INTERVAL_SEC ) {
+            return 0;
+        }
+        global $wpdb;
+        $table   = self::get_table_name();
+        $deleted = 0;
+        $batches = 0;
+        $done    = false;
+
+        while ( $batches < self::PRUNE_MAX_BATCHES ) {
+            $batches++;
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- retention of the plugin's own table
+            $count = $wpdb->query( $wpdb->prepare(
+                'DELETE FROM %i WHERE created_at < DATE_SUB(NOW(), INTERVAL %d DAY) ORDER BY id LIMIT %d',
+                $table,
+                self::RETENTION_DAYS,
+                self::PRUNE_BATCH
+            ) );
+            if ( ! is_int( $count ) ) {
+                return $deleted; // The table is missing or the query failed; try again next run.
+            }
+            $deleted += $count;
+            if ( $count < self::PRUNE_BATCH ) {
+                $done = true;
+                break;
+            }
+        }
+
+        while ( $done && $batches < self::PRUNE_MAX_BATCHES ) {
+            $batches++;
+            // The newest row that is one too many: it and everything before it goes.
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- retention of the plugin's own table
+            $cutoff = $wpdb->get_var( $wpdb->prepare( 'SELECT id FROM %i ORDER BY id DESC LIMIT 1 OFFSET %d', $table, self::MAX_ROWS ) );
+            if ( ! is_numeric( $cutoff ) || (int) $cutoff <= 0 ) {
+                break;
+            }
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- retention of the plugin's own table
+            $count = $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE id <= %d ORDER BY id LIMIT %d', $table, (int) $cutoff, self::PRUNE_BATCH ) );
+            if ( ! is_int( $count ) ) {
+                return $deleted;
+            }
+            $deleted += $count;
+            if ( $count < self::PRUNE_BATCH ) {
+                break;
+            }
+            if ( $batches >= self::PRUNE_MAX_BATCHES ) {
+                $done = false; // More to delete than one run allows.
+            }
+        }
+
+        if ( $done ) {
+            update_option( self::PRUNE_OPTION, $now, false );
+        }
+        return $deleted;
     }
 
     /**

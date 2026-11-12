@@ -79,6 +79,8 @@ $options = [
 	'witen_htaccess_offsite_backups',
 	'witen_htaccess_backup_checksum',
 	'witen_htaccess_backup_status',
+	'witen_htaccess_backup_hashes',
+	'witen_htaccess_restore_refused',
 	'witen_advanced_htaccess_editor',
     'witen_malware_last_scan',
     'witen_malware_findings',
@@ -87,7 +89,16 @@ $options = [
     'witen_shared_spam_enabled',
     'witen_spam_blocked',
     'witen_spam_by_date',
+    'witen_signup_spam_enabled',
+    'witen_signup_admin_email_off',
+    'witen_signup_username_rule',
+    'witen_signup_quiet_suspicious',
+    'witen_signup_form_max_age_days',
+    'witen_signup_spam_blocked',
+    'witen_signup_spam_by_date',
     'witen_features_cache',
+    'witen_features_last_known',
+    'witen_unblocked_here',
     'witen_login_window_sec_override',
     'witen_login_max_failures_override',
     'witen_login_ban_sec_override',
@@ -100,6 +111,8 @@ $options = [
     'witen_background_schedule_version',
     'witen_blocklist_strictness',
     'witen_tor_exit_policy',
+    'witen_abilities_allow_changes',
+    'witen_admin_sign_ins',
     'witen_tor_exit_ips',
     'witen_tor_exit_last_sync',
     'witen_htaccess_blocklist_active',
@@ -117,6 +130,11 @@ $options = [
     'witen_share_inventory',
     'witen_inventory_state',
     'witen_inventory_dirty',
+    'witen_welcome_shown',
+    'witen_hide_login_names',
+    'witen_hide_author_pages',
+    'witen_2fa_unreadable',
+    'witen_audit_log_pruned',
 ];
 
 $transients = [
@@ -127,6 +145,7 @@ $transients = [
     'witen_admin_notice',
     'witen_state',
     'witen_login_window',
+    'witen_login_slow_window',
     'witen_background_health_check',
     'witen_local_bans',
     'witen_cf_ranges',
@@ -139,6 +158,10 @@ $transients = [
     'witen_inventory_reported',
     'witen_inventory_retry',
     'witen_warden_login_limits',
+    'witen_spam_refresh_attempt',
+    'witen_local_ban_origins',
+    'witen_warden_unban_sync',
+    'witen_warden_unbans_unsupported',
 ];
 
 // Options, transients, cron and audit tables all belong to individual sites.
@@ -162,12 +185,28 @@ $witen_cleanup_site = static function () use ( $options, $transients ): void {
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall must remove dynamically named plugin options.
     $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( 'witen_loopback_token_' ) . '%' ) );
 
+    // Remove cache refresh locks a crashed request left behind.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall must remove dynamically named plugin options.
+    $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( 'witen_cache_lock_' ) . '%' ) );
+
+    // Remove per-user welcome redirects that were queued and never shown.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall must remove dynamically named plugin transients.
+    $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( '_transient_witen_welcome_' ) . '%' ) );
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- remove their timeout records.
+    $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( '_transient_timeout_witen_welcome_' ) . '%' ) );
+
     // Remove per-address probe windows and their timeout records.
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall must remove dynamically named plugin transients.
     $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( '_transient_witen_probe_window_' ) . '%' ) );
 
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- remove expiring plugin-owned probe records.
     $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( '_transient_timeout_witen_probe_window_' ) . '%' ) );
+
+    // Remove per-address refused-signup windows and their timeout records.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall must remove dynamically named plugin transients.
+    $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( '_transient_witen_signup_window_' ) . '%' ) );
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- remove expiring plugin-owned signup records.
+    $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( '_transient_timeout_witen_signup_window_' ) . '%' ) );
 };
 if ( function_exists( 'is_multisite' ) && is_multisite() ) {
     foreach ( get_sites( [ 'fields' => 'ids', 'number' => 0 ] ) as $site_id ) {

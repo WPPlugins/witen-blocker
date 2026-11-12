@@ -122,19 +122,34 @@ final class Witen_Htaccess_Editor {
                 return [ 'error', 'Could not create the local .htaccess backup; no changes were made.' ];
             }
         }
-        if ( ! Witen_Filesystem::move( $temporary, $this->path, true ) ) {
+        // The replacement runs between two checks of the home page. A file that stops the
+        // site loading is replaced with the previous one before this method returns, whether
+        // an administrator typed it or the off-site backup service sent it.
+        require_once __DIR__ . '/class-htaccess-hardening.php';
+        $moved = false;
+        $outcome = Witen_Htaccess_Hardening::write_with_site_check( $this->path, function () use ( $temporary, $normalized, &$moved ): bool {
+            $moved = Witen_Filesystem::move( $temporary, $this->path, true );
+            if ( ! $moved ) {
+                return false;
+            }
+            clearstatcache( true, $this->path );
+            return @file_get_contents( $this->path ) === $normalized;
+        } );
+        if ( ! $moved ) {
             Witen_Filesystem::delete( $temporary );
             return [ 'error', 'Could not atomically replace .htaccess; no changes were made.' ];
         }
-        clearstatcache( true, $this->path );
-        $saved = @file_get_contents( $this->path );
-        if ( $saved !== $normalized ) {
-            if ( $snapshot['exists'] && file_exists( $backup ) ) {
-                @copy( $backup, $this->path );
-            }
+        if ( $outcome['error'] === 'write_failed' ) {
             return [ 'error', 'The saved .htaccess failed verification and the previous version was restored.' ];
         }
-        return [ 'success', '.htaccess saved atomically. The previous version is stored in a local Witen backup.' ];
+        if ( $outcome['error'] === 'site_broke' ) {
+            return [ 'error', $outcome['rolled_back']
+                ? 'Your site stopped loading with the new .htaccess, so Witen put the previous file back. Nothing changed.'
+                : 'Your site stopped loading with the new .htaccess, and Witen could not put the previous file back. Restore it now from the .htaccess.witen.editor.bak file beside it.' ];
+        }
+        return [ 'success', $outcome['checked']
+            ? '.htaccess saved, and your site still loads. The previous version is in a local Witen backup.'
+            : '.htaccess saved. Witen could not load your site from this server to check it, so open your site now. The previous version is in a local Witen backup.' ];
     }
 
     public static function validate( string $content ): ?string {

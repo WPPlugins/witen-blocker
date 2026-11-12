@@ -268,6 +268,7 @@ class Witen_Spam {
             $by_date[ $date_key ] = 0;
         }
         $by_date[ $date_key ]++;
+        $by_date = Witen_Core::newest_days( $by_date, Witen_Core::DAILY_COUNT_DAYS );
         update_option( self::OPTION_SPAM_BY_DATE, $by_date, false );
     }
 

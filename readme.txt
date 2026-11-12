@@ -4,7 +4,7 @@ Tags: security, firewall, limit login attempts, 2fa, block ai crawlers
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.55
+Stable tag: 0.6.56
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,7 +16,7 @@ Witen Blocker is a security firewall for WordPress. It blocks attackers and know
 
 = Lock out password guessers =
 
-Five failed logins in five minutes locks the address out for an hour, and you can change all three numbers. Add two-factor sign-in with any authenticator app and printable recovery codes, so a stolen password alone no longer opens your dashboard. Move the login page to an address only you know.
+Five failed logins in five minutes locks the address out for an hour, and you can change all three numbers. Slow guessing is caught too: twenty failures within an hour lock the address out for a day. Add two-factor sign-in with any authenticator app and printable recovery codes, so a stolen password alone no longer opens your dashboard. Move the login page to an address only you know. Witen keeps your login names from visitors who ask your site for them, and the sign-in screen never says whether a name is a real account.
 
 = Block known WordPress exploits =
 
@@ -83,9 +83,13 @@ Yes. If both plugins handle two-factor, login limits, bot rules, or .htaccess, t
 
 = How do I change login limits or recover from a lockout? =
 
-Open **Witen > Login > Login lockout** to set the failure window, failure count, and ban duration. Defaults are 5 failures in 5 minutes and a 1-hour ban. Saved settings override `WITEN_LOGIN_WINDOW_SEC`, `WITEN_LOGIN_MAX_FAILURES`, and `WITEN_LOGIN_BAN_SEC` in wp-config.php. Every failure from an address counts toward its ban. Signing in clears only the failures against your own account and never lifts a ban.
+Open **Witen > Login > Login lockout** to set the failure window, failure count, and ban duration. Defaults are 5 failures in 5 minutes and a 1-hour ban. A second limit catches slow guessing: 20 failures within an hour lock the address out for a day (`WITEN_LOGIN_SLOW_MAX_FAILURES` in wp-config.php changes it; 0 turns it off). Saved settings override `WITEN_LOGIN_WINDOW_SEC`, `WITEN_LOGIN_MAX_FAILURES`, and `WITEN_LOGIN_BAN_SEC` in wp-config.php. Every failure from an address counts toward its ban. Signing in clears only the failures against your own account and never lifts a ban.
 
-Keep your 2FA recovery codes. If you lock yourself out, wait for the ban to expire or follow the [recovery guide](https://www.witenlabs.com/docs/lockout), which covers WP-CLI and SFTP. Deactivating the plugin leaves existing .htaccess and Warden firewall rules in place; the guide shows how to remove them.
+Keep your 2FA recovery codes. Authenticator secrets are encrypted with the security keys in wp-config.php, so if you change those keys, sign in with a recovery code and set two-factor up again. If you lock yourself out, wait for the ban to expire or follow the [recovery guide](https://www.witenlabs.com/docs/lockout), which covers WP-CLI and SFTP. Deactivating the plugin leaves existing .htaccess and Warden firewall rules in place; the guide shows how to remove them.
+
+= Can visitors find out my login name? =
+
+Not by asking. WordPress answers yoursite/?author=1 with the first administrator's name; Witen answers "not found" to visitors who are not signed in, also through the REST API, and the sign-in and password-reset screens give the same answer for any name. One place remains by design: WordPress builds each author's page address from their login name (yoursite/author/login-name/). If your site does not need author pages, turn on "Also hide author pages" under **Witen > Settings > Advanced**. If it does, turn on two-factor for those accounts and set a display name that is not the login name.
 
 = Does a scan finding mean my site is hacked? =
 
@@ -109,7 +113,7 @@ Background sync sends events and site details (listed below) and retrieves block
 
 * **Malware samples:** off by default. Setting `WITEN_SEND_MALWARE_SAMPLES` to boolean `true` in `wp-config.php` permits file-content uploads. Scans do not require them.
 * **Plugin and theme versions:** off by default. Enabling vulnerability alerts sends each installed plugin and theme folder name, version, and active state, which Witen matches against known vulnerabilities. Turning the setting off deletes the list Witen holds. On sites connected through Warden, Warden sends the list, with the WordPress and PHP versions, only when package listing is also turned on for the server.
-* **Off-site .htaccess backups:** off by default. Enabling them permits encrypted file uploads, with checksum and size, and dashboard-requested restores. Witen can decrypt the files and keeps 10 versions. Restores validate content, make a local backup, and report results. Disabling the option stops uploads and remote restores; local backups remain available.
+* **Off-site .htaccess backups:** off by default. Enabling them permits encrypted file uploads, with checksum and size, and dashboard-requested restores. Witen can decrypt the files and keeps 10 versions. Your site writes a restore only when it matches one of the last 10 backups it uploaded, keeps a local backup, puts the previous file back if your site stops loading, and reports the result. Disabling the option stops uploads and remote restores; local backups remain available.
 
 [Witen terms](https://witenlabs.com/terms) | [Witen privacy policy](https://witenlabs.com/privacy)
 
@@ -133,7 +137,7 @@ The plugin does not remotely load executable code or frontend assets. Bundled bo
 
 Events stay local until enrollment or explicit Warden socket configuration. Earlier events are never uploaded retroactively. Connected intelligence requires event sharing. Deactivate the plugin to stop reporting from WordPress; a separately running Warden keeps its own reporting configuration.
 
-**What is shared:** IP addresses; successful and failed logins; XML-RPC, comment, registration, and 404 events; request URLs, methods, User-Agent strings, referrers, and query information; and attempted usernames, which may be email addresses. Installation reports include site name and URL, WordPress/PHP/plugin versions, and a random installation identifier. An observed IP is not necessarily an attacker. Reports help identify distributed attacks, relate failed logins to later successful ones, and maintain blocklists.
+**What is shared:** IP addresses; successful and failed logins; XML-RPC, comment, registration, and 404 events; request URLs, methods, User-Agent strings, referrers, and query information. A username is shared in two cases only: when an account signs in, and when an account's password was correct but its two-factor code was not. The name typed in a failed sign-in is not shared, and neither is a commenter's name. Installation reports include site name and URL, WordPress/PHP/plugin versions, and a random installation identifier. An observed IP is not necessarily an attacker. Reports help identify distributed attacks, relate failed logins to later successful ones, and maintain blocklists.
 
 Event reports exclude form bodies, post content, comment text, password fields, cookies, and session data. URLs and metadata can contain personal data. File samples and .htaccess backups are separate options, described above. `WITEN_NO_TELEMETRY` stops daily installation reports, but not connected security-event sharing.
 
@@ -151,6 +155,34 @@ Deactivation preserves settings and existing .htaccess and Warden firewall rules
 Screenshots use an isolated test installation with demonstration accounts, not customer data.
 
 == Changelog ==
+
+= 0.6.56 =
+
+**What you will notice after upgrading**
+
+* **A renamed login page stays hidden.** Visiting /wp-admin/ without being signed in now answers "not found" instead of sending you to your login address, and so do /login, /admin, and /dashboard. Bookmark your login address. Adding ?witen_login=1 to your home page no longer opens the login.
+* **Your login names are kept from visitors.** Asking your site for a user by number (yoursite/?author=1) or through the REST API now answers "not found" to anyone who is not signed in. The sign-in screen says "The username or password is incorrect" whether the name or the password was wrong, and the password-reset screen says "check your email" for any name, so a mistyped username there shows no error. Author pages stay unless you turn on "Also hide author pages" under Settings, Advanced.
+* **New screens.** An activity log, linked from the dashboard, shows the blocks, sign-ins, scans, and setting changes Witen recorded, keeps 90 days, and can be emptied. The Firewall page lists the lockouts your site is holding, each with a Lift link.
+* **Signup spam is refused before the account exists**, on by default, on the WordPress registration screen, multisite signup, and the WooCommerce account form. You choose how strict usernames are.
+* **Two-factor after a key change.** If you change the security keys in wp-config.php, the sign-in screen now says authenticator codes need setting up again and asks for a recovery code, and administrators see a notice.
+* **Connected tools.** With WordPress 6.9 or later, tools you connect as an administrator can read your protection status. They can change blocking only after you turn that on under Settings, Advanced.
+
+**Lockouts**
+
+* **Slow password guessing is locked out.** Trying one password every few minutes used to stay under the limit forever. Now 20 failed sign-ins from one address within an hour lock it out for a day. Someone who mistypes and then signs in stops counting, so people sharing an office address are not locked out by each other's typos. Failed application-password sign-ins now count too.
+* Broken images, scripts, and links on your own pages no longer lock your visitors out, and one wrong password can no longer lock someone out during an attack on your login.
+* IPv6 lockouts cover the visitor's whole /64 network, so changing address no longer escapes them.
+* With Warden on the server, lockouts always happen, including for visitors behind a CDN, and Warden decides when they end: with Warden 0.1.48 or later, "sudo warden unban" ends the site's own lockout too, within about a minute.
+* Unblocking an address from the Witen feed now lasts, and Witen refuses to block a CDN address your visitors share, your own connection, or an address you recently signed in from.
+
+**Your server files and your data**
+
+* The blocklist rules Witen writes to .htaccess can no longer open up a password-protected site, every .htaccess change is checked and undone if your site stops loading, and an off-site restore is written only when it matches a backup your own site uploaded.
+* Witen no longer writes to the database on every page view of a site that is not connected, and connected sites no longer look up Witen's address while serving a visitor.
+* Commenter names are no longer sent to Witen, a mistyped username on a failed sign-in is no longer stored, and deleting the plugin removes everything it stored.
+* A paid site keeps its plan when Witen cannot be reached.
+
+Every change is listed in changelog.txt in the download.
 
 = 0.6.55 =
 * Malware scans keep going when a folder or file can't be read, and keep every match they found. Before, one unreadable folder could stop the scan and lose its results.
@@ -170,7 +202,7 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 * Bundle Witen SDK 1.8.1.
 
 = 0.6.53 =
-* Turn on Vulnerability alerts in Settings to share your installed plugin and theme versions. Witen then lists the ones with known vulnerabilities, and the version that fixes each, on the Vulnerability Intel page. It is off until you turn it on, and only plugin and theme names and versions are sent.
+* Turn on Vulnerability alerts in Settings to share your installed plugin and theme versions. Witen then lists the ones with known vulnerabilities, and the version that fixes each, on the Vulnerabilities page of your Witen dashboard. It is off until you turn it on, and only plugin and theme names and versions are sent.
 * Turning Vulnerability alerts off deletes the shared list from Witen.
 * Sites connected through a local Warden share the list through Warden 0.1.35 or later, only when package listing is turned on for the server too.
 * Bundle Witen SDK 1.8.
@@ -188,6 +220,9 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
+
+= 0.6.56 =
+Fixes from a full security review: visitors could learn login names, slow password guessing was never locked out, and .htaccess blocklist rules could open a protected site. Bookmark your login address before upgrading. Settings, 2FA, and connection details are preserved.
 
 = 0.6.55 =
 Malware scans finish even when some files can't be read, and you can turn off comment spam protection in Settings. Settings, 2FA, and connection details are preserved.

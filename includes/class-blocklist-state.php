@@ -12,8 +12,10 @@ final class Witen_Blocklist_State {
     public function parse( string $body ): array {
         $incoming = [];
         foreach ( preg_split( '/\R/', $body ) ?: [] as $line ) {
-            $ip = trim( $line );
-            if ( filter_var( $ip, FILTER_VALIDATE_IP ) ) {
+            // Requests are compared in canonical form, so a feed entry written any other way
+            // (upper case, uncompressed, IPv4-mapped) would never match one.
+            $ip = \Witen\Security\NetworkAddress::canonical( trim( $line ) );
+            if ( $ip !== null ) {
                 $incoming[ $ip ] = true;
             }
         }

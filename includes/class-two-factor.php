@@ -58,6 +58,7 @@ class Witen_Two_Factor {
 		add_action( 'admin_init', [ __CLASS__, 'send_no_store_on_profile' ] );
 		add_action( 'admin_enqueue_scripts', [ __CLASS__, 'enqueue_profile_assets' ] );
 		add_filter( 'wp_redirect', [ __CLASS__, 'profile_redirect' ] );
+        add_action( 'admin_notices', [ __CLASS__, 'render_unreadable_notice' ] );
     }
 
     // ----------------------------------------------------------------
@@ -230,6 +231,9 @@ class Witen_Two_Factor {
      * Handles both encrypted blobs (base64-encoded) and legacy plaintext
      * secrets (backward compatibility).
      *
+     * The key is derived from AUTH_KEY, so changing AUTH_KEY in wp-config.php makes every
+     * stored secret unreadable. Recovery codes do not depend on it and keep working.
+     *
      * @param string $data The stored value (encrypted blob or plaintext).
      * @return string The decrypted/base32 secret, or empty string on failure.
      */
@@ -245,11 +249,17 @@ class Witen_Two_Factor {
             return $data;
         }
 
+        // A secret stored before encryption was available is base32 text, which is also
+        // valid base64. It is the secret itself, never a blob to decrypt.
+        if ( preg_match( '/\A[A-Z2-7]+\z/', $data ) ) {
+            return $data;
+        }
+
         $key = self::get_encryption_key();
         if ( $key === null || ! function_exists( 'openssl_decrypt' ) ) {
-            // No key or openssl — if it looks like base64 encrypted data,
-            // we can't decrypt. Treat as plaintext.
-            return $data;
+            // An encrypted blob that cannot be decrypted is not a secret. Returning it
+            // would hand the ciphertext to callers as if it were one.
+            return '';
         }
 
         $key_material = hash( 'sha256', $key, true );
@@ -267,9 +277,9 @@ class Witen_Two_Factor {
         );
 
         if ( $plaintext === false ) {
-            // Decryption failed — could be wrong key (key rotation).
-            // Fall back to treating the original data as plaintext.
-            return $data;
+            // The key changed (AUTH_KEY was rotated in wp-config.php) or the blob is damaged.
+            // There is no secret to return; see secret_is_unreadable().
+            return '';
         }
 
         return $plaintext;
@@ -330,6 +340,90 @@ class Witen_Two_Factor {
         return (bool) get_user_meta( $user_id, self::META_ENABLED, true );
     }
 
+    /** Accounts whose authenticator secret could not be read at sign-in, for the administrators' notice. */
+    const UNREADABLE_OPTION = 'witen_2fa_unreadable';
+    const UNREADABLE_MAX    = 100;
+
+    /**
+     * Whether this account has two-factor on but no authenticator secret Witen can read:
+     * the site's keys changed since it was stored, or the stored value is damaged. No
+     * authenticator code can match; a recovery code still signs the account in.
+     */
+    public static function secret_is_unreadable( int $user_id ): bool {
+        if ( ! self::is_enabled( $user_id ) ) {
+            return false;
+        }
+        $stored = get_user_meta( $user_id, self::META_SECRET_V2, true );
+        if ( ! is_string( $stored ) || $stored === '' ) {
+            $stored = get_user_meta( $user_id, self::META_SECRET, true );
+        }
+        if ( ! is_string( $stored ) || $stored === '' ) {
+            return true;
+        }
+        return ! preg_match( '/\A[A-Z2-7]{16,}\z/', self::decrypt_secret( $stored ) );
+    }
+
+    /** @return list<int> */
+    public static function unreadable_accounts(): array {
+        $stored = get_option( self::UNREADABLE_OPTION, [] );
+        $ids = [];
+        foreach ( is_array( $stored ) ? $stored : [] as $id ) {
+            if ( is_int( $id ) && $id > 0 && ! in_array( $id, $ids, true ) ) {
+                $ids[] = $id;
+            }
+        }
+        return array_slice( $ids, 0, self::UNREADABLE_MAX );
+    }
+
+    private static function note_unreadable( int $user_id ): void {
+        $ids = self::unreadable_accounts();
+        if ( in_array( $user_id, $ids, true ) || count( $ids ) >= self::UNREADABLE_MAX ) {
+            return;
+        }
+        $ids[] = $user_id;
+        update_option( self::UNREADABLE_OPTION, $ids, false );
+    }
+
+    private static function clear_unreadable( int $user_id ): void {
+        $ids = self::unreadable_accounts();
+        if ( ! in_array( $user_id, $ids, true ) ) {
+            return;
+        }
+        $ids = array_values( array_diff( $ids, [ $user_id ] ) );
+        if ( $ids === [] ) {
+            delete_option( self::UNREADABLE_OPTION );
+        } else {
+            update_option( self::UNREADABLE_OPTION, $ids, false );
+        }
+    }
+
+    /**
+     * Tell administrators that authenticator codes stopped working for some accounts, and
+     * what puts it right. Shown until each account is set up again, reset, or removed.
+     */
+    public static function render_unreadable_notice(): void {
+        if ( ! current_user_can( 'manage_options' ) ) {
+            return;
+        }
+        $ids = array_values( array_filter( self::unreadable_accounts(), [ __CLASS__, 'secret_is_unreadable' ] ) );
+        if ( $ids === [] ) {
+            return;
+        }
+        echo '<div class="notice notice-error"><p><strong>' . esc_html__( 'Witen: two-factor needs setting up again.', 'witen-blocker' ) . '</strong> '
+            . esc_html( sprintf(
+                /* translators: %d: number of user accounts. */
+                _n(
+                    'Authenticator codes no longer work for %d account, because this site\'s security keys in wp-config.php changed after two-factor was set up.',
+                    'Authenticator codes no longer work for %d accounts, because this site\'s security keys in wp-config.php changed after two-factor was set up.',
+                    count( $ids ),
+                    'witen-blocker'
+                ),
+                count( $ids )
+            ) )
+            . ' ' . esc_html__( 'Each person can sign in with a recovery code, then turn two-factor off and set it up again on their profile. An administrator can also reset it for them from the Users screen.', 'witen-blocker' )
+            . '</p></div>';
+    }
+
     /**
      * Disable 2FA for a user and remove their secret and backup codes.
      *
@@ -349,6 +443,7 @@ class Witen_Two_Factor {
 		delete_user_meta( $user_id, self::META_SETUP );
 		delete_user_meta( $user_id, self::META_BACKUP_REVEAL );
 		self::clear_totp_counter( $user_id );
+        self::clear_unreadable( $user_id );
     }
 
     // ----------------------------------------------------------------
@@ -677,6 +772,16 @@ class Witen_Two_Factor {
             );
         }
 
+        if ( self::secret_is_unreadable( $user->ID ) ) {
+            // Say what will work. The generic message sends the owner back to an
+            // authenticator app that can never produce a matching code.
+            self::note_unreadable( $user->ID );
+            return new WP_Error(
+                'witen_2fa_unreadable',
+                __( 'Authenticator codes no longer work for this account because this site\'s security keys changed. Sign in with one of your recovery codes, then set up two-factor again, or ask an administrator to reset it.', 'witen-blocker' )
+            );
+        }
+
         return new WP_Error(
             'witen_2fa_invalid',
             __( 'Invalid authentication code. Please try again.', 'witen-blocker' )
@@ -838,8 +943,11 @@ class Witen_Two_Factor {
 			}
 		} elseif ( $enabled ) {
 			echo '<p><strong>' . esc_html__( 'Enabled', 'witen-blocker' ) . '</strong></p>';
+			if ( self::secret_is_unreadable( $actor ) ) {
+				echo '<div class="notice notice-error inline"><p>' . esc_html__( 'Your authenticator codes no longer work, because this site\'s security keys changed after you set up two-factor. Use a recovery code below to turn two-factor off, then set it up again.', 'witen-blocker' ) . '</p></div>';
+			}
 			self::render_backup_codes( self::take_backup_reveal( $actor ) );
-			if ( self::should_reveal_secret( $actor ) ) { self::render_secret( $profile_user, self::get_user_secret( $actor ) ); }
+			if ( self::should_reveal_secret( $actor ) && ! self::secret_is_unreadable( $actor ) ) { self::render_secret( $profile_user, self::get_user_secret( $actor ) ); }
 			echo '<p>' . esc_html__( 'Backup codes remaining:', 'witen-blocker' ) . ' <strong>' . (int) self::remaining_backup_codes( $actor ) . '</strong></p>';
 			if ( self::remaining_backup_codes( $actor ) === 0 ) { echo '<p>' . esc_html__( 'No backup codes left. Generate a new set below.', 'witen-blocker' ) . '</p>'; }
 			echo '<p>' . esc_html__( 'Enter your current password and an authenticator or recovery code to change two-factor authentication.', 'witen-blocker' ) . '</p>';
