@@ -202,6 +202,10 @@ $witen_cleanup_site = static function () use ( $options, $transients ): void {
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- remove expiring plugin-owned probe records.
     $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( '_transient_timeout_witen_probe_window_' ) . '%' ) );
 
+    // Remove the reason codes Witen kept with comments it sent to the Spam folder.
+    // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall must remove plugin-owned comment metadata.
+    $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE meta_key = %s', $wpdb->commentmeta, '_witen_spam_judgment' ) );
+
     // Remove per-address refused-signup windows and their timeout records.
     // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- uninstall must remove dynamically named plugin transients.
     $wpdb->query( $wpdb->prepare( 'DELETE FROM %i WHERE option_name LIKE %s', $wpdb->options, $wpdb->esc_like( '_transient_witen_signup_window_' ) . '%' ) );

@@ -13,6 +13,8 @@ final class Witen_Request_Classifier {
     public const BATCH_EXPLOIT_REASON = 'wordpress_batch_endpoint_exploit';
     public const TEMPLATE_TRAVERSAL_REASON = 'wordpress_template_path_traversal';
     public const COMMENT_AVATAR_INJECTION_REASON = 'wordpress_comment_avatar_injection';
+    public const TEMPLATE_PART_KEY_REASON = 'wordpress_template_part_key_injection';
+    public const PINGBACK_MULTICALL_REASON = 'wordpress_pingback_multicall';
 
     /**
      * Inspect only the comment author's name, not the comment body or URL.
@@ -324,5 +326,122 @@ final class Witen_Request_Classifier {
      */
     public static function is_webshell_probe( string $uri ): bool {
         return ( new \Witen\Security\RequestClassifier( [ 'wordpress' ] ) )->isWebshellProbe( $uri );
+    }
+
+    /**
+     * WordPress's block grammar, copied from WP_Block_Parser::next_token(). The
+     * block editor's JavaScript parser uses the same expression, so this finds
+     * exactly the blocks the editor will load.
+     */
+    private const BLOCK_DELIMITER = '/<!--\s+(?P<closer>\/)?wp:(?P<namespace>[a-z][a-z0-9_-]*\/)?(?P<name>[a-z][a-z0-9_-]*)\s+(?P<attrs>{(?:(?:[^}]+|}+(?=})|(?!}\s+\/?-->).)*+)?}\s+)?(?P<void>\/)?-->/s';
+
+    /**
+     * True when content holds a Template Part block whose theme or slug would
+     * steer the block editor's REST request to another endpoint. WordPress
+     * 7.1.5 added the same check to the editor (isSafeEntityKey in core-data).
+     * Ordinary template parts, including percent-encoded non-Latin slugs, pass.
+     * @param mixed $content
+     */
+    public static function has_unsafe_template_part( $content ): bool {
+        if ( ! is_string( $content ) || stripos( $content, 'template-part' ) === false ) {
+            return false;
+        }
+        $found = preg_match_all( self::BLOCK_DELIMITER, $content, $matches, PREG_SET_ORDER );
+        if ( $found === false ) {
+            // The parser gave up (backtracking limit). Refuse rather than store
+            // a Template Part block that could not be checked.
+            return preg_match( '/wp:(?:core\/)?template-part\b/', $content ) === 1;
+        }
+        foreach ( $matches as $match ) {
+            if ( $match['closer'] !== '' || $match['name'] !== 'template-part' ) {
+                continue;
+            }
+            $namespace = $match['namespace'];
+            if ( $namespace !== '' && $namespace !== 'core/' ) {
+                continue;
+            }
+            $json = trim( $match['attrs'] ?? '' );
+            if ( $json === '' ) {
+                continue;
+            }
+            // The editor's JSON.parse fails on the same input, leaving no attributes.
+            $attributes = json_decode( $json, true );
+            if ( ! is_array( $attributes ) ) {
+                continue;
+            }
+            foreach ( [ 'theme', 'slug' ] as $field ) {
+                if ( array_key_exists( $field, $attributes ) && ! self::is_safe_entity_key( $attributes[ $field ] ) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Port of isSafeEntityKey() from WordPress 7.1.5's core-data package, plus
+     * one stricter rule: an encoded dot left after one decoding pass is unsafe,
+     * because browsers treat "%2e%2e" in a path as "..".
+     * @param mixed $key
+     */
+    public static function is_safe_entity_key( $key ): bool {
+        if ( $key === null || is_int( $key ) || is_float( $key ) ) {
+            return true;
+        }
+        if ( ! is_string( $key ) ) {
+            return false;
+        }
+        if ( stripos( $key, '%2f' ) !== false ) {
+            return false;
+        }
+        $decoded = preg_replace_callback(
+            '/%([0-7][0-9a-f])/i',
+            static fn( array $hex ): string => chr( (int) hexdec( $hex[1] ) ),
+            $key
+        );
+        if ( ! is_string( $decoded ) ) {
+            return false;
+        }
+        if ( preg_match( '/[?#&\\\\\x00-\x1f\x7f]/', $decoded ) === 1 || stripos( $decoded, '%2e' ) !== false ) {
+            return false;
+        }
+        foreach ( explode( '/', $decoded ) as $segment ) {
+            if ( $segment === '.' || $segment === '..' ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * True when a shortcode's attributes hold a hex or octal escape that
+     * WordPress before 7.1.5 decodes into <, >, " or ' after the comment has
+     * been filtered. Tokenizes exactly as the 7.1.5 fix does, so an escaped
+     * backslash ("\\x3c") is not a match.
+     * @param mixed $content
+     */
+    public static function has_shortcode_escape_injection( $content ): bool {
+        if ( ! is_string( $content ) || strpos( $content, '\\' ) === false || strpos( $content, '[' ) === false ) {
+            return false;
+        }
+        // A shortcode name as WordPress allows it, then attributes up to "]".
+        if ( preg_match_all( '/\[\[?[^<>&\/\[\]\x00-\x20=]+([^\[\]]*)\]/', $content, $shortcodes ) === false ) {
+            return true;
+        }
+        foreach ( $shortcodes[1] as $attributes ) {
+            if ( strpos( $attributes, '\\' ) === false ) {
+                continue;
+            }
+            if ( preg_match_all( '/\\\\(?:x[0-9A-Fa-f]{1,2}|[0-7]{1,3}|.)/s', $attributes, $escapes ) === false ) {
+                return true;
+            }
+            foreach ( $escapes[0] as $escape ) {
+                // A two-byte escape cannot produce a character the raw text lacks.
+                if ( strlen( $escape ) > 2 && in_array( stripcslashes( $escape ), [ '<', '>', '"', "'" ], true ) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 }

@@ -4,7 +4,7 @@ Tags: security, firewall, limit login attempts, 2fa, block ai crawlers
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.56
+Stable tag: 0.6.57
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,7 +16,7 @@ Witen Blocker is a security firewall for WordPress. It blocks attackers and know
 
 = Lock out password guessers =
 
-Five failed logins in five minutes locks the address out for an hour, and you can change all three numbers. Slow guessing is caught too: twenty failures within an hour lock the address out for a day. Add two-factor sign-in with any authenticator app and printable recovery codes, so a stolen password alone no longer opens your dashboard. Move the login page to an address only you know. Witen keeps your login names from visitors who ask your site for them, and the sign-in screen never says whether a name is a real account.
+By default, five failed sign-ins from one address in five minutes trigger a one-hour lockout. You can change all three limits under **Witen > Login**. Slow guessing is caught too: twenty failures within an hour lock the address out for a day. Add two-factor sign-in with any authenticator app and printable recovery codes, so a stolen password alone no longer opens your dashboard. Move the login page to an address only you know. Witen keeps your login names from visitors who ask your site for them, and the sign-in screen never says whether a name is a real account.
 
 = Block known WordPress exploits =
 
@@ -26,15 +26,15 @@ Template traversal and comment exploit requests are refused before they reach th
 
 Every recognized crawler gets its own allow or block switch. Welcome every AI crawler, block them all, or pick one by one. Nothing is blocked until you choose.
 
-Witen Blocker recognizes GPTBot, ChatGPT-User, OAI-SearchBot, ClaudeBot, PerplexityBot, Common Crawl, Meta-ExternalAgent, Amazonbot, and Applebot, plus the major search engines and ten uptime monitors, so a rule for one bot never catches the services you rely on.
+Witen Blocker recognizes GPTBot, ChatGPT-User, OAI-SearchBot, ClaudeBot, PerplexityBot, Common Crawl, Meta-ExternalAgent, Amazonbot, and Applebot, plus the major search engines and ten uptime monitors, so you can configure them separately.
 
 robots.txt states your preference; Witen Blocker enforces it. A crawler you block gets an HTTP 403. Crawlers are matched by their published network ranges as well as their user agent, so a scraper pretending to be Googlebot doesn't get Googlebot's pass.
 
 = Stop comment spam without a spam service =
 
-A hidden field and a timing check catch bots. No comment text ever leaves your site.
+A hidden field and a timing check catch bots, and a comment that is nothing but one link between two colons goes to the Spam folder (comments from moderators and administrators are not affected). No comment text ever leaves your site.
 
-Connected sites can also use a separate shared spammer list for comments. Repeated honeypot detections from different sensors and customer licenses can contribute addresses to this list. Timing checks and hits on the shared list do not contribute new shared reputation. Comments marked as spam remain in the Spam folder for review. This protection does not create login or site-wide blocks; you can turn it off in **Witen > Settings**.
+Connected sites can also use a separate shared spammer list for comments. Repeated honeypot detections from different sensors and customer licenses can contribute addresses to this list. Timing checks and hits on the shared list do not contribute new shared reputation. Review flagged comments under **Comments > Spam**. If signup protection is enabled, the shared list also filters registrations. To turn off the list, open **Witen > Settings**.
 
 = Catch unexpected file changes =
 
@@ -42,13 +42,13 @@ A daily scan checks WordPress core against the official checksums, flags new and
 
 = Block attackers before they reach you =
 
-Connect a free Witen account and your site gets blocklists built from attacks seen across every Witen site and server. An address caught attacking other sites is blocked on yours before it tries. Requests are checked against a local copy of the list, so no page load waits on Witen.
+Connect a free Witen account to download a blocklist based on reports from participating sites and servers. WordPress checks requests against its local copy.
 
-Connecting requires a Witen account and security-event sharing. Every local feature stays free, with no trial expiry. Free connected sites get a daily blocklist update. Paid plans add more sites and servers, other feed profiles, and off-site backup storage.
+Connecting requires a Witen account and security-event sharing. Every local feature stays free, with no trial expiry. Free connected sites refresh daily and receive up to 50 addresses with a 14-day eligibility delay. Paid plans add more sites and servers, other feed profiles, and off-site backup storage.
 
 = Shared hosting or your own server =
 
-On shared hosting, blocked requests get an HTTP 403 from WordPress, with no server access needed. On your own Linux server, add the Witen Warden agent and blocks move to the firewall, before the traffic ever reaches PHP.
+On shared hosting, WordPress enforces lockouts itself. On a Linux server, you can connect the plugin to Witen Warden for firewall enforcement when the server sees the visitor’s IP address. Behind a CDN or trusted reverse proxy, the plugin enforces login lockouts in WordPress. To review them, open **Witen > Firewall**.
 
 **Get started:** activate Witen Blocker and open **Witen > Dashboard** to see what's already on. Use **Firewall > Bots and AI crawlers** to choose which crawlers can visit, and **Login** to set up two-factor sign-in.
 
@@ -75,7 +75,7 @@ Everything local: AI crawler and bot controls, login lockout, two-factor sign-in
 
 = Will it slow down my site? =
 
-No. Request checks use local data and never wait on a remote service. Blocklist updates, reporting, and scans run in background jobs.
+Request checks use local data. Blocklist updates, reporting, and scans run in background jobs.
 
 = Can I use it alongside another security plugin? =
 
@@ -89,7 +89,7 @@ Keep your 2FA recovery codes. Authenticator secrets are encrypted with the secur
 
 = Can visitors find out my login name? =
 
-Not by asking. WordPress answers yoursite/?author=1 with the first administrator's name; Witen answers "not found" to visitors who are not signed in, also through the REST API, and the sign-in and password-reset screens give the same answer for any name. One place remains by design: WordPress builds each author's page address from their login name (yoursite/author/login-name/). If your site does not need author pages, turn on "Also hide author pages" under **Witen > Settings > Advanced**. If it does, turn on two-factor for those accounts and set a display name that is not the login name.
+Witen restricts anonymous author lookups by user ID and through the REST API. The sign-in and password-reset screens give the same response whether or not the account exists. One place remains by design: WordPress author pages display an author slug, which can match the login name. If your site does not need author pages, turn on "Also hide author pages" under **Witen > Settings > Advanced**. If it does, turn on two-factor for those accounts and set a display name that is not the login name.
 
 = Does a scan finding mean my site is hacked? =
 
@@ -156,6 +156,12 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 
 == Changelog ==
 
+= 0.6.57 =
+* REST comments can quote literal shortcode escapes. When a batch exceeds the pingback limit, the activity log records which method was limited.
+
+* Comments containing only a link between two colons go to Spam. Moderators can restore them from the Spam folder. The check runs on your site and exempts comments by moderators and administrators.
+* **Protection for three WordPress 7.1.5 flaws, until you update.** Template Part blocks crafted to hijack the block editor are refused in comments and post saves. Comments that hide HTML behind escape codes in a shortcode go to Spam, where you can restore a real one. One XML-RPC request now gets one pingback, not an unlimited batch of outbound fetches. Update WordPress anyway: this covers the attacks that need no account, not all twenty fixes.
+
 = 0.6.56 =
 
 **What you will notice after upgrading**
@@ -220,6 +226,9 @@ Every change is listed in changelog.txt in the download.
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
+
+= 0.6.57 =
+Protects sites that have not installed WordPress 7.1.5 from its three no-account attacks, and sends links posted alone between two colons to Spam.
 
 = 0.6.56 =
 Fixes from a full security review: visitors could learn login names, slow password guessing was never locked out, and .htaccess blocklist rules could open a protected site. Bookmark your login address before upgrading. Settings, 2FA, and connection details are preserved.

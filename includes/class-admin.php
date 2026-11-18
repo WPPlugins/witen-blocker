@@ -236,7 +236,7 @@ class Witen_Admin {
                 <?php else : ?>
                     <table class="witen-table" style="font-size: 13px;"><thead><tr><th><?php esc_html_e( 'Time (UTC)', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'Type', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'IP', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'Account', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'What happened', 'witen-blocker' ); ?></th></tr></thead><tbody>
                     <?php foreach ( $rows as $row ) : ?>
-                        <tr><td><?php echo esc_html( is_scalar( $row['created_at'] ?? null ) ? (string) $row['created_at'] : '' ); ?></td><td><span class="witen-tag"><?php echo esc_html( is_scalar( $row['event_type'] ?? null ) ? (string) $row['event_type'] : '' ); ?></span></td><td class="ip"><?php echo esc_html( is_scalar( $row['ip'] ?? null ) ? (string) $row['ip'] : '' ); ?></td><td><?php echo esc_html( is_scalar( $row['username'] ?? null ) ? (string) $row['username'] : '' ); ?></td><td style="max-width: 520px; overflow-wrap: anywhere;"><?php echo esc_html( is_scalar( $row['message'] ?? null ) ? (string) $row['message'] : '' ); ?></td></tr>
+                        <tr><td><?php echo esc_html( is_scalar( $row['created_at'] ?? null ) ? (string) $row['created_at'] : '' ); ?></td><td><span class="witen-tag"><?php echo esc_html( is_scalar( $row['event_type'] ?? null ) ? (string) $row['event_type'] : '' ); ?></span></td><td class="ip"><?php echo esc_html( is_scalar( $row['ip'] ?? null ) ? (string) $row['ip'] : '' ); ?></td><td><?php echo esc_html( is_scalar( $row['username'] ?? null ) ? (string) $row['username'] : '' ); ?></td><td style="max-width: 520px; overflow-wrap: anywhere;"><?php echo esc_html( is_scalar( $row['message'] ?? null ) ? (string) $row['message'] : '' ); ?><?php $witen_comment_id = self::activity_comment_id( $row ); if ( $witen_comment_id > 0 ) : ?> <a href="<?php echo esc_url( admin_url( 'comment.php?action=editcomment&c=' . $witen_comment_id ) ); ?>"><?php esc_html_e( 'Open the comment', 'witen-blocker' ); ?></a><?php endif; ?></td></tr>
                     <?php endforeach; ?>
                     </tbody></table>
                     <p style="margin-top: 10px;">
@@ -251,6 +251,20 @@ class Witen_Admin {
             </div>
         </div>
         <?php
+    }
+
+    /**
+     * The comment a comment-spam activity entry is about, or 0. Only these entry
+     * types link to WordPress's own moderation screen for the comment.
+     * @param array<mixed> $row
+     */
+    public static function activity_comment_id( array $row ): int {
+        if ( ! in_array( $row['event_type'] ?? null, [ 'comment_spam_blocked', 'comment_spam_restored' ], true ) || ! is_string( $row['details'] ?? null ) || strlen( $row['details'] ) > 8192 ) {
+            return 0;
+        }
+        $details = json_decode( $row['details'], true );
+        $id = is_array( $details ) ? ( $details['comment_id'] ?? null ) : null;
+        return is_int( $id ) && $id > 0 ? $id : 0;
     }
 
     private function render_firewall_navigation(): void {
@@ -1061,12 +1075,12 @@ class Witen_Admin {
 
             <div class="witen-card" id="witen-comment-protection">
                 <h2><?php esc_html_e( 'Comment spam protection', 'witen-blocker' ); ?></h2>
-                <p><?php esc_html_e( 'Witen marks spam comments as spam. They stay in the Spam folder for review.', 'witen-blocker' ); ?></p>
+                <p><?php esc_html_e( 'Open Comments > Spam to review flagged comments. Select Not Spam to restore a comment.', 'witen-blocker' ); ?></p>
                 <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                     <?php wp_nonce_field( 'witen_save_spam_settings', '_witen_nonce' ); ?>
                     <input type="hidden" name="action" value="witen_save_spam_settings">
                     <label><input type="checkbox" name="comment_spam_enabled" value="1" <?php checked( Witen_Spam::enabled() ); ?>> <?php esc_html_e( 'Protect comments from spam', 'witen-blocker' ); ?></label>
-                    <p class="description"><?php esc_html_e( 'Hidden-field and timing checks catch automated comments. Turn this off if another plugin, such as Akismet, already filters your comments.', 'witen-blocker' ); ?></p>
+                    <p class="description"><?php esc_html_e( 'Hidden-field and timing checks catch automated comments, and a comment that is nothing but one link between two colons goes to the Spam folder (comments from moderators and administrators are not affected). Turn this off if another plugin, such as Akismet, already filters your comments.', 'witen-blocker' ); ?></p>
                     <label><input type="checkbox" name="shared_spam_enabled" value="1" <?php checked( (bool) get_option( 'witen_shared_spam_enabled', true ) ); ?> <?php disabled( ! Witen_Spam::enabled() ); ?>> <?php esc_html_e( 'Also use the shared spammer list (connected sites)', 'witen-blocker' ); ?></label>
                     <p class="description"><?php esc_html_e( 'This list marks comments as spam and, with signup protection on, refuses signups. It does not add login, firewall, or site-wide blocks. The list refreshes in the background; unavailable or expired data does not reject comments or signups.', 'witen-blocker' ); ?></p>
                     <?php $spam_status = $core->shared_spam_status(); ?>

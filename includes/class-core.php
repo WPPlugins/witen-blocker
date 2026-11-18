@@ -68,6 +68,12 @@ class Witen_Core {
     /** @var array<array-key,array<string,mixed>> Recent blocked requests for the log */
     private $recent_blocks = [];
 
+    /** @var mixed The pingback.ping handler that XML-RPC registered before Witen wrapped it. */
+    private $pingback_handler = null;
+
+    /** Pingbacks seen in this request; a multicall can carry many. */
+    private int $pingbacks_this_request = 0;
+
     /** @var array<string, int> Blocks count indexed by Y-m-d date */
     private $blocks_by_date = [];
 
@@ -154,7 +160,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.56';
+	const PLUGIN_VERSION     = '0.6.57';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     /** Longest lockout Warden accepts from a WordPress caller (see Witen_Event_Normalizer). */
@@ -479,6 +485,11 @@ class Witen_Core {
 		add_action( 'template_redirect', [ $this, 'maybe_block_template_traversal' ], 0 );
 		add_filter( 'preprocess_comment', [ $this, 'maybe_block_comment_avatar_injection' ], 0 );
 		add_filter( 'rest_pre_insert_comment', [ $this, 'maybe_block_rest_comment_avatar_injection' ], 0 );
+		// WordPress 7.1.5 fixes. Local protection: it does not require enrollment.
+		add_filter( 'preprocess_comment', [ $this, 'maybe_block_comment_content_injection' ], 0 );
+		add_filter( 'rest_pre_insert_comment', [ $this, 'maybe_block_rest_comment_content_injection' ], 0 );
+		add_filter( 'wp_insert_post_data', [ $this, 'maybe_block_post_template_part_injection' ], 1000 );
+		add_filter( 'xmlrpc_methods', [ $this, 'limit_pingbacks_per_request' ], PHP_INT_MAX );
 		add_action( 'site_url',        [ $this, 'filter_login_url' ], 10, 4 );
 		add_action( 'network_site_url', [ $this, 'filter_login_url' ], 10, 4 );
 		add_action( 'wp_redirect',     [ $this, 'filter_login_redirect' ], 10, 2 );
@@ -2306,6 +2317,177 @@ class Witen_Core {
     }
 
     /**
+     * Name the refused WordPress 7.1.5 attack a comment body carries, if any.
+     * @param mixed $content
+     */
+    private function comment_content_injection_reason( $content, bool $slashed ): ?string {
+        if ( ! is_string( $content ) ) {
+            return null;
+        }
+        if ( $slashed ) {
+            $content = wp_unslash( $content );
+        }
+        // Shortcode escapes are a content rule in Witen_Spam: those comments go
+        // to Spam, where a real one can be restored. A Template Part block with
+        // a steering key has no legitimate use and attacks whoever opens the
+        // editor, so it is refused.
+        if ( Witen_Request_Classifier::has_unsafe_template_part( $content ) ) {
+            return Witen_Request_Classifier::TEMPLATE_PART_KEY_REASON;
+        }
+        return null;
+    }
+
+    /**
+     * Refuse comment bodies that attack WordPress before 7.1.5. The comment
+     * form and XML-RPC pass slashed data through preprocess_comment.
+     * @param array<string,mixed> $comment_data
+     * @return array<string,mixed>
+     */
+    public function maybe_block_comment_content_injection( array $comment_data ): array {
+        $reason = $this->comment_content_injection_reason( $comment_data['comment_content'] ?? '', true );
+        if ( $reason !== null ) {
+            $ip = $this->get_client_ip();
+            if ( ! $this->is_localhost( $ip ) ) {
+                $this->deny_request( $ip, $reason );
+            }
+        }
+        return $comment_data;
+    }
+
+    /**
+     * REST passes unslashed data and bypasses preprocess_comment.
+     * @param array<string,mixed>|WP_Error $prepared_comment
+     * @return array<string,mixed>|WP_Error
+     */
+    public function maybe_block_rest_comment_content_injection( $prepared_comment ) {
+        if ( ! is_array( $prepared_comment ) ) {
+            return $prepared_comment;
+        }
+        $reason = $this->comment_content_injection_reason( $prepared_comment['comment_content'] ?? '', false );
+        if ( $reason !== null ) {
+            $ip = $this->get_client_ip();
+            if ( ! $this->is_localhost( $ip ) ) {
+                $this->log_block( $ip, $reason );
+                return new WP_Error( 'witen_comment_content_injection', __( 'Access denied.', 'witen-blocker' ), [ 'status' => 403 ] );
+            }
+        }
+        return $prepared_comment;
+    }
+
+    /**
+     * Refuse to save a post, page, template, or pattern whose Template Part
+     * block would steer the block editor's requests. Every save path (editor,
+     * REST, XML-RPC, import) passes slashed data through wp_insert_post_data.
+     * @param mixed $data
+     * @return mixed
+     */
+    public function maybe_block_post_template_part_injection( $data ) {
+        if ( is_array( $data ) && isset( $data['post_content'] ) && is_string( $data['post_content'] )
+            && Witen_Request_Classifier::has_unsafe_template_part( wp_unslash( $data['post_content'] ) )
+        ) {
+            $ip = $this->get_client_ip();
+            if ( ! $this->is_localhost( $ip ) ) {
+                $this->deny_request( $ip, Witen_Request_Classifier::TEMPLATE_PART_KEY_REASON );
+            }
+        }
+        return $data;
+    }
+
+    /**
+     * Process one pingback per XML-RPC request, as WordPress 7.1.5 does.
+     * Earlier versions let one system.multicall request carry any number of
+     * pingbacks, each one an outbound fetch and database work.
+     * @param mixed $methods
+     * @return mixed
+     */
+    public function limit_pingbacks_per_request( $methods ) {
+        if ( ! is_array( $methods ) || ! isset( $methods['pingback.ping'] ) ) {
+            return $methods;
+        }
+        $wrapper = [ $this, 'pingback_once_per_request' ];
+        if ( $methods['pingback.ping'] !== $wrapper ) {
+            $this->pingback_handler = $methods['pingback.ping'];
+            $methods['pingback.ping'] = $wrapper;
+        }
+        return $methods;
+    }
+
+    /**
+     * @param mixed $args
+     * @return mixed
+     */
+    public function pingback_once_per_request( $args ) {
+        $this->pingbacks_this_request++;
+        if ( $this->pingbacks_this_request > 1 ) {
+            if ( $this->pingbacks_this_request === 2 ) {
+                $ip = $this->get_client_ip();
+                if ( ! $this->is_localhost( $ip ) ) {
+                    $this->record_pingback_limit( $ip );
+                }
+            }
+            return new IXR_Error( 49, 'Only one pingback can be processed per request.' );
+        }
+        $handler = $this->pingback_handler;
+        // IXR's own convention: "this:name" is a method on the XML-RPC server.
+        if ( is_string( $handler ) && strpos( $handler, 'this:' ) === 0 ) {
+            $server = $GLOBALS['wp_xmlrpc_server'] ?? null;
+            $method = substr( $handler, 5 );
+            if ( is_object( $server ) && is_callable( [ $server, $method ] ) ) {
+                return $server->$method( $args );
+            }
+        } elseif ( is_callable( $handler ) ) {
+            return call_user_func( $handler, $args );
+        }
+        return new IXR_Error( -32601, 'server error. requested method pingback.ping does not exist.' );
+    }
+
+    private function record_pingback_limit( string $ip ): void {
+        Witen_Audit_Log::log( 'xmlrpc_pingback_limited', 'Additional pingbacks in one XML-RPC request were refused.', [
+            'ip' => $ip,
+        ] );
+        $this->buffer_event( [
+            'source' => 'wordpress-plugin',
+            // An earlier XML-RPC method can already have used the request's event ID.
+            'event_id' => $this->generate_uuid_v7(),
+            'category' => 'http_xmlrpc',
+            'ip' => $ip,
+            'request_uri' => self::server_text( 'REQUEST_URI', '/xmlrpc.php' ),
+            'classifier_hits' => self::request_classifier_hits( Witen_Request_Classifier::PINGBACK_MULTICALL_REASON ),
+        ] );
+    }
+
+    /**
+     * Evidence attached to a block event for a known WordPress exploit. The
+     * WordPress 7.1.5 fixes had no CVE identifiers when they shipped, so those
+     * name the fixed release instead.
+     * @return list<array{classifier:string,confidence:float,attributes:array<string,string>}>
+     */
+    private static function request_classifier_hits( string $reason ): array {
+        $evidence = [
+            Witen_Request_Classifier::TEMPLATE_TRAVERSAL_REASON => [
+                'wordpress_template_traversal', [ 'cve' => 'CVE-2026-87902', 'signal' => 'template_path_traversal_attempt' ],
+            ],
+            Witen_Request_Classifier::COMMENT_AVATAR_INJECTION_REASON => [
+                'wordpress_comment_avatar_injection', [ 'cve' => 'CVE-2026-3844', 'signal' => 'comment_author_avatar_url_injection' ],
+            ],
+            Witen_Request_Classifier::TEMPLATE_PART_KEY_REASON => [
+                'wordpress_template_part_key', [ 'fixed_in' => 'WordPress 7.1.5', 'signal' => 'template_part_entity_key_injection' ],
+            ],
+            Witen_Request_Classifier::PINGBACK_MULTICALL_REASON => [
+                'wordpress_pingback_multicall', [ 'fixed_in' => 'WordPress 7.1.5', 'signal' => 'batched_pingback_requests' ],
+            ],
+        ];
+        if ( ! isset( $evidence[ $reason ] ) ) {
+            return [];
+        }
+        return [ [
+            'classifier' => $evidence[ $reason ][0],
+            'confidence' => 1.0,
+            'attributes' => $evidence[ $reason ][1],
+        ] ];
+    }
+
+    /**
      * Block a narrow, known exploit route before WordPress dispatches REST.
      * @return void
      */
@@ -2391,21 +2573,7 @@ class Witen_Core {
             'block_reason' => $reason,
             'status_code' => 403,
             'outcome' => \Witen\ReportedOutcome::denied( 'wordpress' ),
-            'classifier_hits' => $reason === Witen_Request_Classifier::TEMPLATE_TRAVERSAL_REASON ? [ [
-                'classifier' => 'wordpress_template_traversal',
-                'confidence' => 1.0,
-                'attributes' => [
-                    'cve' => 'CVE-2026-87902',
-                    'signal' => 'template_path_traversal_attempt',
-                ],
-            ] ] : ( $reason === Witen_Request_Classifier::COMMENT_AVATAR_INJECTION_REASON ? [ [
-                'classifier' => 'wordpress_comment_avatar_injection',
-                'confidence' => 1.0,
-                'attributes' => [
-                    'cve' => 'CVE-2026-3844',
-                    'signal' => 'comment_author_avatar_url_injection',
-                ],
-            ] ] : [] ),
+            'classifier_hits' => self::request_classifier_hits( $reason ),
         ] );
 		$this->queue_decision_receipt( $ip, $reason, $now );
 
@@ -3297,8 +3465,9 @@ class Witen_Core {
      * @param array<string,mixed> $commentdata
      */
     public function on_comment_post( $comment_id, $approved, $commentdata ) {
-        // The spam hook records our own detections once, after insertion.
-        if ( $approved === 'spam' && Witen_Spam::get_reasons() !== [] ) {
+        // The spam hook records our own detections once, after insertion. A
+        // judgment made only by a local content rule is not reported at all.
+        if ( $approved === 'spam' && ( Witen_Spam::get_reasons() !== [] || Witen_Spam::is_judged( (int) $comment_id, $commentdata ) ) ) {
             return;
         }
         $category = ( $approved === 'spam' ) ? 'http_comment_spam' : 'http_comment';
