@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Witen Blocker – Security, Firewall, Login Protection & AI Crawler Blocking
  * Description: Choose which AI crawlers can read your site, lock out password guessers, add 2FA, stop comment spam, and scan for file changes. Free, no account needed.
- * Version:     0.6.57
+ * Version:     0.6.58
  * Requires at least: 6.2
  * Requires PHP: 8.1
  * Author:      Witen Labs
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 if ( ! defined( 'WITEN_PLUGIN_VERSION' ) ) {
-    define( 'WITEN_PLUGIN_VERSION', '0.6.57' );
+    define( 'WITEN_PLUGIN_VERSION', '0.6.58' );
 }
 
 $witen_autoloader = __DIR__ . '/vendor/autoload.php';

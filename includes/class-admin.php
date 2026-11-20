@@ -1390,26 +1390,28 @@ class Witen_Admin {
         $lockout = human_time_diff( 0, $longest );
         ?>
         <div class="witen-card witen-warden-note" id="witen-warden-note">
-            <h2><?php esc_html_e( 'Warden blocks at the firewall', 'witen-blocker' ); ?></h2>
-            <p><?php esc_html_e( 'Warden runs on this server and stops blocked addresses at the firewall, before a request ever reaches WordPress. That covers the Witen blocklist below and every sign-in lockout.', 'witen-blocker' ); ?></p>
-            <p><?php esc_html_e( 'WordPress reports to Warden, but it can never lift a firewall block. That is deliberate: a hijacked admin account or plugin cannot open your server back up. So this page has no Unblock button for those addresses. You lift them on the server instead.', 'witen-blocker' ); ?></p>
+            <h2><?php esc_html_e( 'Warden firewall blocks', 'witen-blocker' ); ?></h2>
+            <p><?php esc_html_e( 'WordPress locks an address out as soon as it reaches a limit on this site. It also asks Warden to block the address at the server firewall.', 'witen-blocker' ); ?></p>
+            <p><?php esc_html_e( 'Manage firewall blocks on the server. The Unblock button here lifts blocks placed by WordPress.', 'witen-blocker' ); ?></p>
             <h3><?php esc_html_e( 'To let an address back in', 'witen-blocker' ); ?></h3>
             <ul class="witen-warden-steps">
                 <li><strong><?php esc_html_e( 'Locked out after failed sign-ins:', 'witen-blocker' ); ?></strong> <code>sudo warden unban 203.0.113.7</code><br><?php
-                    if ( $renewal > $longest ) {
+                    if ( $state['status'] !== 'ok' ) {
+                        esc_html_e( 'Warden has not confirmed firewall enforcement for sign-in lockouts.', 'witen-blocker' );
+                    } elseif ( $renewal > $longest ) {
                         /* translators: 1: longest lockout length, such as "1 hour". 2: longest renewed lockout, such as "7 days". */
-                        echo esc_html( sprintf( __( 'Lockouts also end on their own, within %1$s. An address that keeps hitting the firewall is held longer, up to %2$s.', 'witen-blocker' ), $lockout, human_time_diff( 0, $renewal ) ) );
+                        echo esc_html( sprintf( __( 'Firewall blocks expire within %1$s. Continued traffic can renew a firewall block for up to %2$s.', 'witen-blocker' ), $lockout, human_time_diff( 0, $renewal ) ) );
                     } else {
                         /* translators: %s: longest lockout length, such as "1 hour". */
-                        echo esc_html( sprintf( __( 'Lockouts also end on their own, within %s.', 'witen-blocker' ), $lockout ) );
+                        echo esc_html( sprintf( __( 'Firewall blocks expire within %s.', 'witen-blocker' ), $lockout ) );
                     } ?></li>
                 <li><strong><?php esc_html_e( 'On the Witen blocklist:', 'witen-blocker' ); ?></strong> <?php esc_html_e( 'add the address to never_block in /etc/witen/warden.toml, then run', 'witen-blocker' ); ?> <code>sudo warden reload</code><br><?php esc_html_e( 'Warden lets it through at the next blocklist refresh, within five minutes by default. Unbanning a blocklist address does not stick, because the next refresh restores it.', 'witen-blocker' ); ?></li>
                 <li><strong><?php esc_html_e( 'Blocked by hand on this page:', 'witen-blocker' ); ?></strong> <?php esc_html_e( 'use Unblock in the list below. WordPress placed that block, so WordPress can lift it.', 'witen-blocker' ); ?></li>
             </ul>
-            <p class="description"><?php esc_html_e( 'Sign-in lockouts live in Warden, so they never appear in this list. To see everything the firewall is stopping, run', 'witen-blocker' ); ?> <code>sudo warden blocked</code></p>
+            <p class="description"><?php esc_html_e( 'To see the addresses Warden currently blocks at the firewall, run', 'witen-blocker' ); ?> <code>sudo warden blocked</code></p>
             <p class="description"><?php
                 $held = count( $core->get_local_bans() );
-                esc_html_e( 'One exception: for a visitor who reaches you through a CDN or proxy, the firewall only ever sees the CDN, so this site holds that lockout itself.', 'witen-blocker' );
+                esc_html_e( 'Behind a CDN or proxy, WordPress enforces the lockout on the visitor address.', 'witen-blocker' );
                 echo ' ';
                 if ( $core->warden_reports_unbans() ) {
                     esc_html_e( 'With Warden 0.1.48 or later, "sudo warden unban" lifts it here too, within about a minute.', 'witen-blocker' );
@@ -2404,14 +2406,14 @@ class Witen_Admin {
         $effective = $core->get_effective_login_ban_sec();
         ?>
         <div class="witen-warden-lockout" id="witen-warden-lockout">
-            <p class="description"><?php esc_html_e( 'Warden enforces these lockouts at the server firewall.', 'witen-blocker' ); ?></p>
+            <p class="description"><?php esc_html_e( 'WordPress enforces the site lockout immediately and requests a firewall block from Warden.', 'witen-blocker' ); ?></p>
             <?php if ( ! $core->warden_enforces_ban_reason( 'wordpress_login_threshold' ) ) : ?>
-                <p class="description witen-warden-lockout-local"><?php esc_html_e( 'Warden on this server has not confirmed that it enforces sign-in lockouts, so this site enforces them too, for the full ban duration set here.', 'witen-blocker' ); ?></p>
+                <p class="description witen-warden-lockout-local"><?php esc_html_e( 'Firewall enforcement for sign-in lockouts is unconfirmed on this server.', 'witen-blocker' ); ?></p>
             <?php endif; ?>
             <?php if ( $effective < $ban_sec ) : ?>
                 <p class="description witen-warden-lockout-cap"><?php
                     /* translators: 1: longest lockout Warden allows, such as "1 day". 2: the ban duration set here. */
-                    echo esc_html( sprintf( __( 'Warden on this server allows lockouts of up to %1$s, so a lockout lasts %1$s, not %2$s.', 'witen-blocker' ), human_time_diff( 0, $effective ), human_time_diff( 0, $ban_sec ) ) );
+                    echo esc_html( sprintf( __( 'Warden limits the firewall block to %1$s. WordPress keeps the site lockout for %2$s.', 'witen-blocker' ), human_time_diff( 0, $effective ), human_time_diff( 0, $ban_sec ) ) );
                     if ( $state['status'] === 'ok' && $effective < Witen_Core::WARDEN_MAX_BAN_SEC ) {
                         echo ' ';
                         esc_html_e( 'To allow longer, raise max_duration_sec under [jail.plugin_bans] in /etc/witen/warden.toml, up to one day, then run sudo warden reload.', 'witen-blocker' );

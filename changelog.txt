@@ -1,5 +1,11 @@
 === Witen Blocker Changelog ===
 
+= 0.6.58 =
+* WordPress blocks sign-in, registration and probe requests as soon as a visitor reaches a lockout threshold, including while Warden is processing the firewall request.
+* Connected tools now show how long WordPress will hold a sign-in lockout, even when Warden uses a shorter firewall block.
+* After you update PHP or WordPress, the next inventory sync sends the new version for vulnerability checks if inventory reporting is enabled.
+* Connected sites can report when a comment hides HTML in a shortcode escape. The comment text stays on your site. An address can join the shared spammer list after reports from multiple customer sites.
+
 = 0.6.57 =
 * REST comments can quote literal shortcode escapes. When a batch exceeds the pingback limit, the activity log records which method was limited.
 * A comment that is nothing but one link between two colons, like ":https://example.com/?p=1:", now goes to the Spam folder. Bots post these, and they can slip past the hidden-field and timing checks. The check reads only the comment text, on your site: it never visits the link, it never looks at the commenter's name or email, and the text and link are never sent to Witen. A link with words around it, a plain link, several links, and a link shown as code or a quotation are left alone, and so are comments from moderators and administrators.

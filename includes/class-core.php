@@ -160,7 +160,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.57';
+	const PLUGIN_VERSION     = '0.6.58';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     /** Longest lockout Warden accepts from a WordPress caller (see Witen_Event_Normalizer). */
@@ -253,7 +253,7 @@ class Witen_Core {
     }
 
     /**
-     * How long a sign-in lockout actually lasts. Requests to Warden are capped at
+     * The requested firewall block duration. Requests to Warden are capped at
      * WARDEN_MAX_BAN_SEC when the event is normalized, and Warden honours them up to
      * its own plugin ban cap, which it reports from 0.1.41.
      */
@@ -1203,8 +1203,7 @@ class Witen_Core {
     }
 
     /**
-     * Reports WordPress, PHP, and Witen plugin versions to the collector
-     * once per day (via transient) for CVE exposure tracking.
+     * Refreshes the reported runtime versions on change and once per day.
      */
     public function maybe_report_versions(): void {
         if ( ! $this->client ) {
@@ -1217,14 +1216,18 @@ class Witen_Core {
         }
 
         $transient_key = self::VERSION_REPORTED_TRANSIENT;
-        if ( get_transient( $transient_key ) ) {
+        $versions = [
+            'wordpress' => get_bloginfo( 'version' ),
+            'php'       => PHP_VERSION,
+            'sensor'    => $this->get_reporting_sensor_id(),
+        ];
+        if ( get_transient( $transient_key ) === $versions ) {
             return;
         }
         // Through Warden, version reports are package listing like the
         // plugin and theme lists: both this site's sharing setting and the
         // server's [inventory] switch must be on.
         if ( $this->using_socket && ( ! $this->inventory_sharing_enabled() || $this->warden_inventory_forwarding() !== 'on' ) ) {
-            set_transient( $transient_key, time(), DAY_IN_SECONDS );
             return;
         }
 
@@ -1232,19 +1235,21 @@ class Witen_Core {
             [
                 'plugin_type'    => 'wordpress',
                 'plugin_name'    => 'wordpress',
-                'plugin_version' => get_bloginfo( 'version' ),
+                'plugin_version' => $versions['wordpress'],
             ],
             [
                 'plugin_type'    => 'php',
                 'plugin_name'    => 'php',
-                'plugin_version' => PHP_VERSION,
+                'plugin_version' => $versions['php'],
             ],
         ];
 
-        $this->client->reportPlugins( $plugins, $this->get_reporting_sensor_id() );
-
-        // Re-report every 24 hours to pick up version changes.
-        set_transient( $transient_key, time(), DAY_IN_SECONDS );
+        if ( $this->client->reportPlugins( $plugins, $versions['sensor'] ) ) {
+            set_transient( $transient_key, $versions, DAY_IN_SECONDS );
+        } else {
+            // One of the two versions may already have reached the Collector.
+            delete_transient( $transient_key );
+        }
     }
 
     public function inventory_sharing_enabled(): bool {
@@ -2687,8 +2692,7 @@ class Witen_Core {
     }
 
     /**
-     * The sign-in lockout policy in force: failures allowed within the window, and how long
-     * a lockout lasts after Warden's cap.
+     * The failed sign-in threshold and lockout duration enforced by WordPress.
      *
      * @return array{max_failures: int, window_seconds: int, ban_seconds: int}
      */
@@ -2696,7 +2700,7 @@ class Witen_Core {
         return [
             'max_failures'   => $this->get_login_max_failures(),
             'window_seconds' => $this->get_login_window_sec(),
-            'ban_seconds'    => $this->get_effective_login_ban_sec(),
+            'ban_seconds'    => $this->get_login_ban_sec(),
         ];
     }
 
@@ -2734,7 +2738,7 @@ class Witen_Core {
         $this->record_ban_origin( $key, $origin, $now, $bans );
     }
 
-    /** The site alone enforces this lockout: no Warden, or one that cannot enforce it. */
+    /** The site decided this lockout and holds it through delivery. */
     const BAN_ORIGIN_SITE     = 'site';
     /** Held only until Warden receives the lockout request; handed over on delivery. */
     const BAN_ORIGIN_FALLBACK = 'fallback';
@@ -2785,8 +2789,7 @@ class Witen_Core {
     /**
      * Ask Warden which addresses its operator unbanned, and lift this site's own lockout for
      * each. Warden is the authority for lockouts on a server it protects, but this site holds
-     * one itself for a visitor behind a CDN or proxy, and while a lockout request has not
-     * reached Warden. `warden unban` must end those as well.
+     * its own lockouts when a visitor reaches a local threshold. `warden unban` must end those as well.
      *
      * A lockout is lifted only when it began at or before the unban: a new run of failures
      * after the unban is a new lockout and stays. A lockout with no recorded start (made by an
@@ -3231,16 +3234,8 @@ class Witen_Core {
             'username' => $user_exists ? $submitted : '',
         ] );
 
-        // The site locks the address out itself unless Warden is known to do it. The request
-        // above reaches Warden later, from the background flush, and its acknowledgement does
-        // not say whether a firewall rule was made, so at this moment the only thing known is
-        // what Warden's capabilities promise. When they promise nothing (no Warden, an older
-        // one, one without a jailer, or one that cannot be asked) the site bans now. The cost
-        // is an occasional double lockout, here and at the firewall; the alternative was no
-        // lockout at all. A request Warden never receives is covered at flush time; see
-        // enforce_undelivered_lockouts(). Behind a CDN or proxy the site bans as well, whatever
-        // Warden promises; see request_came_through_proxy().
-        if ( $at_limit && ( ! $this->warden_enforces_ban_reason( 'wordpress_login_threshold' ) || $this->request_came_through_proxy() ) ) {
+        // Delivery runs in the background. Enforce the site's decision before the next request.
+        if ( $at_limit && ! $this->is_allowlisted( $ip ) ) {
             $this->apply_local_ban( $ip, $rule === self::LOCKOUT_RULE_SUSTAINED ? time() + $ban_sec : null );
         }
         // Said once, when the rule is first reached, with which rule it was.
@@ -3522,10 +3517,6 @@ class Witen_Core {
         );
         $lockout = $may_lock_out && ! $this->is_localhost( $ip ) && ! $this->is_allowlisted( $ip )
             && ( $immediate || $this->record_probe_threshold( $ip ) );
-        // As for sign-in lockouts, the site decides and Warden enforces: with a
-        // Warden known to enforce the probe lockout, the event carries the request
-        // and the site does not ban the address too. Without one, the site bans.
-        // Behind a CDN or proxy both happen; see request_came_through_proxy().
         $warden_enforces = $lockout && $this->warden_enforces_ban_reason( 'wordpress_probe_threshold' );
         $this->buffer_event( [
             'source'              => 'wordpress-plugin',
@@ -3544,9 +3535,7 @@ class Witen_Core {
         if ( ! $lockout ) {
             return;
         }
-        if ( ! $warden_enforces || $this->request_came_through_proxy() ) {
-            $this->apply_local_ban( $ip );
-        }
+        $this->apply_local_ban( $ip );
         $this->do_block( $ip, $immediate ? 'high_confidence_probe' : 'recon_probe_threshold' );
 
         Witen_Audit_Log::log( '404_probe', "Probe detected: {$uri}", [
@@ -3590,9 +3579,7 @@ class Witen_Core {
      * same lockout as failed sign-ins: SIGNUP_MAX_REFUSALS refusals within
      * the sign-in window lock the address out for the sign-in lockout length.
      * With a Warden known to enforce signup lockouts, the returned request
-     * asks Warden to. Otherwise the site bans the address itself and returns
-     * nothing: there is no Warden, or it is older (and would refuse the whole
-     * batch that carries an unknown reason), has no jailer, or cannot be asked.
+     * asks for a firewall ban as well. Older agents reject unknown reasons.
      *
      * @return array{action:string,reason:string,duration_sec:int,confidence:float}|null
      */
@@ -3604,14 +3591,9 @@ class Witen_Core {
         if ( ! $this->record_window_hit( 'signup_window_', $ip, self::LOGIN_WINDOW_SEC, self::SIGNUP_MAX_REFUSALS ) ) {
             return null;
         }
+        $this->apply_local_ban( $ip );
         if ( ! $this->warden_enforces_ban_reason( 'wordpress_signup_threshold' ) ) {
-            $this->apply_local_ban( $ip );
             return null;
-        }
-        // Behind a CDN or proxy Warden's firewall never sees this visitor, so the site
-        // bans as well as asking; see request_came_through_proxy().
-        if ( $this->request_came_through_proxy() ) {
-            $this->apply_local_ban( $ip );
         }
         return [ 'action' => 'block', 'reason' => 'wordpress_signup_threshold', 'duration_sec' => $this->get_login_ban_sec(), 'confidence' => 1.0 ];
     }
@@ -3633,35 +3615,12 @@ class Witen_Core {
     /**
      * Whether the local Warden is known to enforce a lockout for $reason: its capabilities
      * were read, report sign-in limits (so it has a jailer to enforce with), and list the
-     * reason. No Warden, an unreachable one, one too old to list its reasons, and one without
-     * a jailer are all a no, and the site then enforces the lockout itself. A yes is about
-     * Warden's firewall only: behind a CDN or proxy the site enforces as well, see
-     * request_came_through_proxy().
+     * reason. This describes firewall capability. A batch acknowledgement confirms delivery.
      */
     public function warden_enforces_ban_reason( string $reason ): bool {
         return $this->using_socket
             && $this->warden_login_limits()['status'] === 'ok'
             && $this->warden_accepts_ban_reason( $reason );
-    }
-
-    /**
-     * Whether this request reached the server through a CDN edge or a trusted proxy, as the
-     * client-address resolver saw it.
-     *
-     * Warden bans at the server firewall, which sees the address the packets come from. For
-     * such a request that is the edge or the proxy, never the visitor: a firewall ban on the
-     * visitor's address matches nothing they send, and they keep signing in through the edge.
-     * Only this site sees the visitor's address, so it must hold the lockout itself even when
-     * Warden accepts the reason. Warden is still asked: its ban stops the same address
-     * reaching the server directly, around the CDN.
-     */
-    private function request_came_through_proxy(): bool {
-        $result = $this->client_ip_result();
-        return $result->viaProxy() || in_array( $result->proxyClass, [
-            \Witen\Security\ClientIpResult::CLASS_CDN_EDGE,
-            \Witen\Security\ClientIpResult::CLASS_EDGE_COMPUTE_EGRESS,
-            \Witen\Security\ClientIpResult::CLASS_OPERATOR_PROXY,
-        ], true );
     }
 
     /**
@@ -3671,9 +3630,8 @@ class Witen_Core {
      * socket refuses the batch, Warden is down, or delivery is backing off, Warden never
      * saw the request, so the site holds the lockout until the time the request asked for.
      * It is applied again on each flush that still cannot deliver, and never extends past
-     * the original request. Until the first flush after the decision (up to one background
-     * interval) such an address is not locked out; that gap is the price of keeping socket
-     * calls off the sign-in request.
+     * the original request. This also covers events queued before the site began holding
+     * its own lockouts at the time of the decision.
      *
      * @param array<array-key,mixed> $snapshot The queue as it was offered for delivery.
      * @param array{delivered:list<array-key>}|null $result Null when delivery was not attempted.

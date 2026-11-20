@@ -31,10 +31,15 @@ class Witen_Spam {
     const MIN_FORM_TIME = 2;    // reject submissions faster than 2 seconds
     const MAX_FORM_TIME = 86400; // reject if timestamp is more than 1 day old
 
-    // Reasons the closed witen.comment-spam/v1 Collector schema can describe.
+    // Form reasons the closed witen.comment-spam/v2 Collector schema describes.
     const FORM_REASONS = [ 'honeypot', 'js_timestamp', 'shared_list' ];
+    // The one content reason v2 also describes, as a true/false flag only: an
+    // exploit payload, not a judgment about the message, so it feeds the shared
+    // spammer list. The comment's text never leaves the site.
+    const REPORTED_CONTENT_REASONS = [ 'shortcode_escape' ];
 
-    // Local content rules. Their reasons stay on the site: they are never reported.
+    // Local content rules. Their reasons stay on the site, except those in
+    // REPORTED_CONTENT_REASONS, which are reported as a flag.
     const CONTENT_COLON_WRAPPED_URL = 'colon_wrapped_url';
     // A shortcode attribute escape that WordPress before 7.1.5 decodes into markup.
     const CONTENT_SHORTCODE_ESCAPE  = 'shortcode_escape';
@@ -305,10 +310,15 @@ class Witen_Spam {
     private static function finalize( int $id, array $reasons, array $form, $ip ): void {
         self::$finalized[ $id ] = true;
 
-        // Content reasons stay local. The v1 report describes form reasons only,
-        // and a content-only judgment sends nothing.
-        if ( $form !== [] ) {
-            self::report_form_spam( $form );
+        // Form reasons and the reported content flag go to the Collector;
+        // other content reasons stay local, and a judgment made only by them
+        // sends nothing.
+        $reported = array_values( array_unique( array_merge(
+            $form,
+            array_intersect( $reasons, self::REPORTED_CONTENT_REASONS )
+        ) ) );
+        if ( $reported !== [] ) {
+            self::report_form_spam( $reported );
         }
 
         self::increment_spam_stats();
@@ -329,7 +339,8 @@ class Witen_Spam {
     }
 
     /**
-     * Report form-check spam in the closed witen.comment-spam/v1 shape.
+     * Report spam in the closed witen.comment-spam/v2 shape: form checks plus
+     * the shortcode-escape flag, never the comment's text, author, or email.
      * @param list<string> $reasons
      */
     private static function report_form_spam( array $reasons ): void {
@@ -347,11 +358,12 @@ class Witen_Spam {
                     'classifier' => 'wordpress_comment_spam',
                     'confidence' => 1.0,
                     'attributes' => [
-                        'schema'       => 'witen.comment-spam/v1',
+                        'schema'       => 'witen.comment-spam/v2',
                         'decision'     => 'spam',
                         'honeypot'     => in_array( 'honeypot', $reasons, true ) ? 'true' : 'false',
                         'js_timestamp' => in_array( 'js_timestamp', $reasons, true ) ? 'true' : 'false',
                         'shared_list'  => in_array( 'shared_list', $reasons, true ) ? 'true' : 'false',
+                        'shortcode_escape' => in_array( self::CONTENT_SHORTCODE_ESCAPE, $reasons, true ) ? 'true' : 'false',
                     ],
                 ] ],
             ] );

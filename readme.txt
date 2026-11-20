@@ -4,7 +4,7 @@ Tags: security, firewall, limit login attempts, 2fa, block ai crawlers
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.57
+Stable tag: 0.6.58
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -34,7 +34,7 @@ robots.txt states your preference; Witen Blocker enforces it. A crawler you bloc
 
 A hidden field and a timing check catch bots, and a comment that is nothing but one link between two colons goes to the Spam folder (comments from moderators and administrators are not affected). No comment text ever leaves your site.
 
-Connected sites can also use a separate shared spammer list for comments. Repeated honeypot detections from different sensors and customer licenses can contribute addresses to this list. Timing checks and hits on the shared list do not contribute new shared reputation. Review flagged comments under **Comments > Spam**. If signup protection is enabled, the shared list also filters registrations. To turn off the list, open **Witen > Settings**.
+Connected sites can also use a separate shared spammer list for comments. Repeated honeypot detections, and comments that hide HTML behind an escape code in a shortcode, from different sensors and customer licenses can contribute addresses to this list. Timing checks and hits on the shared list do not contribute new shared reputation. Review flagged comments under **Comments > Spam**. If signup protection is enabled, the shared list also filters registrations. To turn off the list, open **Witen > Settings**.
 
 = Catch unexpected file changes =
 
@@ -48,7 +48,7 @@ Connecting requires a Witen account and security-event sharing. Every local feat
 
 = Shared hosting or your own server =
 
-On shared hosting, WordPress enforces lockouts itself. On a Linux server, you can connect the plugin to Witen Warden for firewall enforcement when the server sees the visitor’s IP address. Behind a CDN or trusted reverse proxy, the plugin enforces login lockouts in WordPress. To review them, open **Witen > Firewall**.
+WordPress enforces a lockout as soon as the visitor reaches a limit. On a Linux server, connect the plugin to Witen Warden to also block the address at the firewall when the server sees the visitor’s IP address. Behind a CDN or trusted reverse proxy, WordPress can still block the identified visitor. To review them, open **Witen > Firewall**.
 
 **Get started:** activate Witen Blocker and open **Witen > Dashboard** to see what's already on. Use **Firewall > Bots and AI crawlers** to choose which crawlers can visit, and **Login** to set up two-factor sign-in.
 
@@ -156,6 +156,12 @@ Screenshots use an isolated test installation with demonstration accounts, not c
 
 == Changelog ==
 
+= 0.6.58 =
+* WordPress blocks sign-in, registration and probe requests as soon as a visitor reaches a lockout threshold, including while Warden is processing the firewall request.
+* Connected tools now show how long WordPress will hold a sign-in lockout, even when Warden uses a shorter firewall block.
+* After you update PHP or WordPress, the next inventory sync sends the new version for vulnerability checks if inventory reporting is enabled.
+* Connected sites can report when a comment hides HTML in a shortcode escape. The comment text stays on your site. An address can join the shared spammer list after reports from multiple customer sites.
+
 = 0.6.57 =
 * REST comments can quote literal shortcode escapes. When a batch exceeds the pingback limit, the activity log records which method was limited.
 
@@ -226,6 +232,9 @@ Every change is listed in changelog.txt in the download.
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
+
+= 0.6.58 =
+WordPress enforces lockouts immediately while Warden processes firewall requests. Connected sites also refresh version reports after PHP or WordPress updates.
 
 = 0.6.57 =
 Protects sites that have not installed WordPress 7.1.5 from its three no-account attacks, and sends links posted alone between two colons to Spam.
