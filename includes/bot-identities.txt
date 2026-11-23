@@ -19,3 +19,10 @@ Maintain the readable JSON directly; no compilation or generation step is
 required. Release tests validate every entry and compare this conversion with
 the previous snapshot. Connected installations may receive a newer catalog
 from their configured Witen collector, as described in readme.txt.
+
+Crawler policy uses Meta's crawler identities and Moonshot's published
+training, search and user-requested crawler ranges:
+https://developers.facebook.com/docs/sharing/webmasters/web-crawlers/
+https://www.kimi.com/policies/kimi-crawlers
+Bytespider is identified by its declared user agent:
+https://developers.cloudflare.com/ai-crawl-control/reference/bots/

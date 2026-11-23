@@ -4,7 +4,7 @@ Tags: security, firewall, limit login attempts, 2fa, block ai crawlers
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 8.1
-Stable tag: 0.6.58
+Stable tag: 0.6.59
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,11 +24,17 @@ Template traversal and comment exploit requests are refused before they reach th
 
 = Choose which AI crawlers read your site =
 
-Every recognized crawler gets its own allow or block switch. Welcome every AI crawler, block them all, or pick one by one. Nothing is blocked until you choose.
+Choose by crawler and purpose. Welcome every AI crawler, block them all, or pick one by one. Nothing is blocked until you choose.
 
-Witen Blocker recognizes GPTBot, ChatGPT-User, OAI-SearchBot, ClaudeBot, PerplexityBot, Common Crawl, Meta-ExternalAgent, Amazonbot, and Applebot, plus the major search engines and ten uptime monitors, so you can configure them separately.
+Witen Blocker recognizes GPTBot, ChatGPT-User, OAI-SearchBot, ClaudeBot, PerplexityBot, Common Crawl, Meta-ExternalAgent, Amazonbot, and Applebot, plus the major search engines and ten uptime monitors. You can block Meta training and still allow Facebook link previews, Meta AI search, and user-requested fetches.
 
-robots.txt states your preference; Witen Blocker enforces it. A crawler you block gets an HTTP 403. Crawlers are matched by their published network ranges as well as their user agent, so a scraper pretending to be Googlebot doesn't get Googlebot's pass.
+Kimi has separate switches for training, search indexing, and user-requested pages. Bytespider can be blocked by its self-reported user agent. If a request identifies itself as Grok, DeepSeek, Qwen, or Yuanbao, the Bots page shows the claim for 24 hours. These unverified claims carry no automatic block.
+
+Claude has separate training, search, and user-fetch choices. Perplexity search and live retrieval are independent, as are DuckDuckGo search and DuckAssist answers. Amazon search, Alexa live requests, Mistral user fetches, and OpenAI ad review each have their own switch. Blocking OAI-AdsBot can prevent ChatGPT ads from being approved. Baiduspider uses reverse and forward DNS verification.
+
+Under **Firewall > Bots and AI crawlers**, use **AI content use in robots.txt** to decline Gemini training and grounding or Apple foundation-model training. Save the preferences, then select **Check public robots.txt**. If a static file or CDN serves that URL, update its rules there. The check shows the rules crawlers can read at your domain’s root.
+
+For crawlers with a request-blocking switch, choosing Block sends an HTTP 403. Crawlers are matched by their published network ranges as well as their user agent, so a scraper pretending to be Googlebot doesn't get Googlebot's pass.
 
 = Stop comment spam without a spam service =
 
@@ -67,7 +73,7 @@ See the [setup guide](https://www.witenlabs.com/docs/wordpress) to connect a loc
 
 = How is this different from robots.txt? =
 
-robots.txt states your preference, and crawlers that honor it follow it. Witen Blocker enforces your choice: a crawler you block gets an HTTP 403, and a crawler you allow passes. Use both if you like.
+Use robots.txt to tell crawlers how they may use your content. To deny requests from a supported crawler, choose Block on the Bots page. WordPress then returns HTTP 403 for matching requests.
 
 = What can I use without an account? =
 
@@ -119,6 +125,8 @@ Background sync sends events and site details (listed below) and retrieves block
 
 `WITEN_COLLECTOR_URL` selects another collector if you operate one; its operator's policies apply. Explicitly configuring `WITEN_SOCKET_PATH` authorizes sharing with local Warden, whose configuration controls onward delivery. Detecting a socket alone does not enable sharing.
 
+On sites using local Warden, you can enable a direct check for updated crawler ranges in Known Bots. WordPress requests the public catalog from your configured Collector every six hours. The request sends the plugin version and cached catalog version.
+
 = Cloudflare proxy ranges =
 
 Enrolled sites refresh `https://www.cloudflare.com/ips-v4/` and `https://www.cloudflare.com/ips-v6/` during background maintenance to recognize trusted proxies. Offline sites use bundled ranges. Requests send ordinary HTTPS network metadata, not WordPress visitor events or account data.
@@ -131,7 +139,7 @@ Integrity scans request official hashes from `https://api.wordpress.org/core/che
 
 [WordPress.org privacy policy](https://wordpress.org/about/privacy/)
 
-The plugin does not remotely load executable code or frontend assets. Bundled bot references cause no remote requests or crawler DNS lookups. Collector connections use your DNS resolver. Background jobs and Apache rule checks call your own WordPress URLs.
+The plugin does not remotely load executable code or frontend assets. Your site uses its DNS resolver to connect to the Collector and to verify requests that identify themselves as Baiduspider. Background jobs and Apache rule checks call your own WordPress URLs.
 
 == Privacy Policy ==
 
@@ -152,9 +160,16 @@ Deactivation preserves settings and existing .htaccess and Warden firewall rules
 3. Login limits, two-factor setup links, and a custom login address in one place.
 4. File integrity and malware scan controls, with unscanned state shown accurately.
 
-Screenshots use an isolated test installation with demonstration accounts, not customer data.
+The screenshots show example accounts.
 
 == Changelog ==
+
+= 0.6.59 =
+* On sites using Warden, enable automatic crawler catalog updates in Known Bots.
+* The dashboard links to the Spam folder when it contains comments. The link disappears when you clear the folder.
+* Choose which crawlers can train on your content, index pages for search, fetch pages for users, or build link previews. Your existing choices carry forward.
+* Set Google-Extended and Applebot-Extended preferences in the Bots page and check which rules your public robots.txt serves.
+* Site Health flags affected WordPress versions when Imagick is loaded and identifies the WordPress update for your branch.
 
 = 0.6.58 =
 * WordPress blocks sign-in, registration and probe requests as soon as a visitor reaches a lockout threshold, including while Warden is processing the firewall request.
@@ -203,8 +218,8 @@ Every change is listed in changelog.txt in the download.
 * Bundle Witen SDK 1.8.2.
 
 = 0.6.54 =
-* The server rules page no longer gives your site a letter grade, on purpose. The grade rewarded rules that switch features off, such as blocking XML-RPC, which breaks Jetpack and the WordPress mobile apps, and it dropped whenever we added a rule. It now shows how many recommended rules are on.
-* Recommended rules have no real downside for a normal site. "Turn on recommended rules" replaces "Enable All" and never turns on an optional rule.
+* The server rules page shows how many recommended rules are on. Optional rules, such as blocking XML-RPC, are listed separately.
+* "Turn on recommended rules" replaces "Enable All" and never turns on an optional rule.
 * Blocking XML-RPC and hiding the server signature are now optional rules, listed apart with what each one turns off. If you already block XML-RPC, it stays blocked. Most sites can leave XML-RPC on: login lockout already covers it, and WordPress checks only one password per XML-RPC request.
 * New recommended rule: block the upgrade folder. WordPress 7.1.4 fixed an attack on wp-content/upgrade during updates; this rule refuses every web request into that folder. A one-time notice on Witen pages offers to turn it on.
 * When your server lets WordPress load its own pages, every change to .htaccess now checks, past any cache, that your site still loads, and puts the file back if it does not. Where the check cannot run, Witen says so and tells you how to undo the change. On a host that does not allow a rule, the other recommended rules still turn on, and Witen names the one it left off.
@@ -232,6 +247,9 @@ Every change is listed in changelog.txt in the download.
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
+
+= 0.6.59 =
+Choose crawler access by purpose and verify your public robots.txt preferences in the Bots page.
 
 = 0.6.58 =
 WordPress enforces lockouts immediately while Warden processes firewall requests. Connected sites also refresh version reports after PHP or WordPress updates.

@@ -11,6 +11,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 require_once __DIR__ . '/data-bots.php';
+require_once __DIR__ . '/class-crawler-policy.php';
 require_once __DIR__ . '/class-filesystem.php';
 
 class Witen_Bots {
@@ -18,6 +19,7 @@ class Witen_Bots {
     const OPTION_PREFIX = 'witen_bot_';
     const OPTION_ALLOWED = 'witen_bot_allowed';
     const OPTION_BLOCKED = 'witen_bot_blocked';
+    const OPTION_SOCKET_REFRESH = 'witen_bot_socket_catalog_refresh';
     const OPTION_LAST_FETCH = 'witen_bot_last_fetch';
     const OPTION_CATALOG = 'witen_bot_catalog';
     const SCHEMA_VERSION = 'witen.bot-data/v1';
@@ -35,6 +37,7 @@ class Witen_Bots {
             self::$bots = is_array( $catalog ) && isset( $catalog['bots'] ) && is_array( $catalog['bots'] )
                 ? $catalog['bots']
                 : witen_get_default_bots();
+            self::$bots = Witen_Crawler_Policy::expand( self::$bots );
         }
         return self::$bots;
     }
@@ -63,7 +66,7 @@ class Witen_Bots {
             return false;
         }
         update_option( self::OPTION_LAST_FETCH, time(), false );
-        self::$bots = $validated['bots'];
+        self::$bots = Witen_Crawler_Policy::expand( $validated['bots'] );
         return true;
     }
 
@@ -92,7 +95,7 @@ class Witen_Bots {
         if ( ! is_array( $allowed ) ) {
             $allowed = [];
         }
-        return array_values( array_filter( $allowed, 'is_string' ) );
+        return Witen_Crawler_Policy::expand_preferences( array_values( array_filter( $allowed, 'is_string' ) ) );
     }
 
     /**
@@ -104,7 +107,7 @@ class Witen_Bots {
         if ( ! is_array( $blocked ) ) {
             $blocked = [];
         }
-        return array_values( array_filter( $blocked, 'is_string' ) );
+        return Witen_Crawler_Policy::expand_preferences( array_values( array_filter( $blocked, 'is_string' ) ) );
     }
 
     /**
@@ -223,7 +226,19 @@ class Witen_Bots {
      * Returns the bot name or null.
      */
     public static function identify_bot_from_ua( string $ua ): ?string {
-        return self::sdk_verifier()->claimedIdentity( $ua );
+        $claim = Witen_Crawler_Policy::claim( $ua );
+        if ( $claim !== null && isset( self::get_all_bots()[ $claim ] ) ) {
+            return $claim;
+        }
+        $name = self::sdk_verifier()->claimedIdentity( $ua );
+        if ( $name === null ) {
+            return null;
+        }
+        if ( $name === 'Applebot' && ! preg_match( '~(?:^|[ (;\t])applebot(?=[/ ;)\t]|$)~i', $ua ) ) {
+            return null;
+        }
+        // Curated products require a complete token, including on the SDK fallback.
+        return isset( Witen_Crawler_Policy::catalog()['identities'][ $name ] ) ? null : $name;
     }
 
     /**
@@ -266,19 +281,16 @@ class Witen_Bots {
         $allowed  = self::get_allowed_bots();
         $blocked  = self::get_blocked_bots();
 
-		if ( ! isset( $bots[ $bot_name ] ) || ! in_array( $state, [ 'allowed', 'blocked' ], true ) ) {
+		$names = array_values( array_intersect( Witen_Crawler_Policy::expand_preferences( [ $bot_name ] ), array_keys( $bots ) ) );
+        if ( $names === [] || ! in_array( $state, [ 'allowed', 'blocked' ], true ) ) {
             return;
         }
-
-        // Remove from both lists
-        $allowed = array_values( array_diff( $allowed, [ $bot_name ] ) );
-        $blocked = array_values( array_diff( $blocked, [ $bot_name ] ) );
-
-        // Add to the appropriate list
+        $allowed = array_values( array_diff( $allowed, $names ) );
+        $blocked = array_values( array_diff( $blocked, $names ) );
         if ( $state === 'allowed' ) {
-            $allowed[] = $bot_name;
-        } elseif ( $state === 'blocked' ) {
-            $blocked[] = $bot_name;
+            $allowed = array_merge( $allowed, $names );
+        } else {
+            $blocked = array_merge( $blocked, $names );
         }
         update_option( self::OPTION_ALLOWED, $allowed, false );
         update_option( self::OPTION_BLOCKED, $blocked, false );
@@ -304,7 +316,7 @@ class Witen_Bots {
                 'label'      => 'AI / LLM Crawlers',
                 'bots'       => [],
 				'default'    => 'allowed',
-                'description' => 'AI training data crawlers. Contentious — many site owners want them blocked.',
+                'description' => 'Choose which crawlers may collect content for training, search, or user-requested answers.',
             ],
             'seo_tool' => [
                 'label'      => 'SEO Tools',

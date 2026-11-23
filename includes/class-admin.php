@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 require_once __DIR__ . '/class-admin-actions.php';
 require_once __DIR__ . '/class-abilities.php';
 require_once __DIR__ . '/class-admin-scan-data.php';
+require_once __DIR__ . '/class-media-site-health.php';
 
 require_once __DIR__ . '/class-network-policy.php';
 
@@ -39,6 +40,8 @@ class Witen_Admin {
         add_action( 'admin_post_witen_save_login_limits', [ $this, 'handle_save_login_limits' ] );
         add_filter( 'plugin_action_links', [ $this, 'plugin_action_links' ], 10, 2 );
         add_filter( 'plugin_row_meta', [ $this, 'plugin_row_meta' ], 10, 2 );
+        add_action( 'admin_post_witen_crawler_robots', [ $this, 'handle_crawler_robots' ] );
+		add_filter( 'site_status_tests', [ Witen_Media_Site_Health::class, 'add_tests' ] );
         add_action( 'admin_post_witen_save_bots', [ $this, 'handle_save_bots' ] );
 		add_action( 'admin_post_witen_integrity_action', [ $this, 'handle_integrity_action' ] );
 		add_action( 'admin_post_witen_save_login_slug', [ $this, 'handle_save_login_slug' ] );
@@ -352,14 +355,13 @@ class Witen_Admin {
                     <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $core->get_events_reported() ) ); ?></div>
                     <div class="witen-stat-label">Events Recorded</div>
                 </a>
-                <?php if ( class_exists( 'Witen_Spam' ) ) : ?>
-                <a href="<?php echo esc_url( admin_url( 'edit-comments.php?comment_status=spam' ) ); ?>" class="witen-stat witen-stat-link<?php echo Witen_Spam::get_total_blocked() > 0 ? ' good' : ''; ?>">
-                    <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( Witen_Spam::get_total_blocked() ) ); ?></div>
-                    <div class="witen-stat-label">Comments Marked as Spam</div>
+                <?php
+                $spam_count = current_user_can( 'moderate_comments' ) ? (int) wp_count_comments()->spam : 0;
+                if ( $spam_count > 0 ) : ?>
+                <a href="<?php echo esc_url( admin_url( 'edit-comments.php?comment_status=spam' ) ); ?>" class="witen-stat witen-stat-link">
+                    <div class="witen-stat-value"><?php echo esc_html( number_format_i18n( $spam_count ) ); ?></div>
+                    <div class="witen-stat-label"><?php esc_html_e( 'Review spam folder', 'witen-blocker' ); ?></div>
                 </a>
-                <p class="description" style="flex-basis: 100%; margin: -12px 0 4px;">
-                    <?php esc_html_e( 'Total comments marked as spam by Witen over time. Select the count to open the Spam folder. Deleting or approving comments does not reset this count.', 'witen-blocker' ); ?>
-                </p>
                 <?php endif; ?>
                 <?php if ( $net ) : ?>
                 <div class="witen-stat witen-network-stat">
@@ -381,15 +383,17 @@ class Witen_Admin {
                 <h2><?php esc_html_e( 'Connection Status', 'witen-blocker' ); ?></h2>
                 <?php if ( $core->is_using_socket() ) : ?>
                     <p><span class="witen-badge witen-badge-safe"><?php esc_html_e( 'Socket Configured', 'witen-blocker' ); ?></span>
-                    Connected to Warden over this host's Unix socket. WordPress policy remains controlled in this dashboard.</p>
-                    <p class="description"><?php esc_html_e( 'Warden 0.1.18 or later requires a separate credential for this site. Your server administrator must register the site\'s sensor ID and configure a private credential file for the PHP account. Review the latest background sync result to confirm access.', 'witen-blocker' ); ?></p>
+                    <?php echo esc_html( $core->get_socket_path() ); ?></p>
                 <?php elseif ( $connected ) : ?>
                     <p><span class="witen-badge"><?php esc_html_e( 'Collector Configured', 'witen-blocker' ); ?></span>
-                    Collector URL: <?php echo esc_html( $core->get_collector_url() ); ?>. Configuration alone does not confirm a successful connection or event delivery.</p>
+                    <?php echo esc_html( $core->get_collector_url() ); ?></p>
                 <?php else : ?>
                     <h3><?php esc_html_e( 'Connect your Witen account', 'witen-blocker' ); ?></h3>
                     <p><?php esc_html_e( 'Local protection works without an account. Connect to receive shared threat intelligence and send security reports to Witen.', 'witen-blocker' ); ?></p>
                     <p><a class="button" href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ) ); ?>"><?php esc_html_e( 'Optional account connection', 'witen-blocker' ); ?></a></p>
+                <?php endif; ?>
+                <?php if ( $connected ) : ?>
+                    <p><a href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings#witen-delivery' ) ); ?>"><?php esc_html_e( 'View event delivery status', 'witen-blocker' ); ?></a></p>
                 <?php endif; ?>
                 <p style="color: #646970; font-size: 13px;">
                     Site ID: <code><?php echo esc_html( $core->get_site_id() ); ?></code>
@@ -473,7 +477,7 @@ class Witen_Admin {
 
             <div class="witen-card" id="witen-recent-events">
                 <h2><?php esc_html_e( 'Recent Events Recorded', 'witen-blocker' ); ?></h2>
-                <p class="description" style="margin-bottom: 10px;"><?php esc_html_e( 'The local event total and recent list record detections before delivery. They include events that may be queued, dropped, or kept local before enrollment; they do not confirm collector receipt.', 'witen-blocker' ); ?></p>
+                <p class="description" style="margin-bottom: 10px;"><?php esc_html_e( 'The latest detections recorded on this site.', 'witen-blocker' ); ?></p>
                 <?php $events = array_slice( $core->get_recent_events(), 0, 20 ); ?>
                 <?php if ( empty( $events ) ) : ?>
                     <p style="color: #646970;"><?php esc_html_e( 'No events recorded yet.', 'witen-blocker' ); ?></p>
@@ -900,22 +904,40 @@ class Witen_Admin {
         <div class="wrap witen-wrap">
             <h1><?php esc_html_e( 'Known Bots', 'witen-blocker' ); ?></h1>
             <?php $this->render_firewall_navigation(); ?>
-            <p class="description">Control which verified bots this WordPress installation allows or blocks.
+            <p class="description">Choose which crawlers may visit this WordPress site. Bytespider is matched by its self-reported user agent.
                 <?php echo $core->is_using_socket() ? 'The Warden socket carries events and host intelligence; your choices on this page control WordPress-layer bot enforcement.' : 'Bundled bot identities work locally. Connected sites can also receive updated ranges from Witen.'; ?>
                 Bot ranges are system policy and do not appear in your user-managed IP allowlist.
                 Toggle a bot to override its default behavior. Changes take effect immediately.</p>
             <?php if ( empty( $catalog['dataset_version'] ) ) : ?>
-                <div class="notice notice-info inline"><p><?php esc_html_e( 'Using the verified-bot identities included with this plugin. Every allow or block choice below is controlled here and takes effect in WordPress immediately.', 'witen-blocker' ); ?></p></div>
+                <div class="notice notice-info inline"><p><?php esc_html_e( 'Using the crawler identities included with this plugin. Every allow or block choice below is controlled here and takes effect in WordPress immediately.', 'witen-blocker' ); ?></p></div>
             <?php else : ?>
                 <p><strong><?php esc_html_e( 'Catalog:', 'witen-blocker' ); ?></strong> <code><?php echo esc_html( substr( $catalog['dataset_version'], 0, 12 ) ); ?></code>
                     · <?php echo count( Witen_Bots::get_all_bots() ); ?> identities
-                    · last checked <?php echo esc_html( human_time_diff( (int) $catalog['last_fetch'], time() ) ); ?> ago</p>
+                    <?php if ( $catalog['last_fetch'] > 0 ) : ?>
+                        · <?php
+                        /* translators: %s: Time since the last successful crawler catalog check. */
+                        echo esc_html( sprintf( __( 'Last successful check: %s ago', 'witen-blocker' ), human_time_diff( $catalog['last_fetch'], time() ) ) ); ?>
+                    <?php endif; ?></p>
             <?php endif; ?>
+            <?php foreach ( Witen_Crawler_Policy::catalog()['identities'] as $name => $rule ) : ?>
+                <?php if ( $rule['proof'] === 'observe' && get_transient( 'witen_crawler_seen_' . $name ) ) : ?>
+                    <p><?php echo esc_html( sprintf( 'A request claimed %s in the past 24 hours. Operator identity is unverified.', $name ) ); ?></p>
+                <?php endif; ?>
+            <?php endforeach; ?>
             <?php $this->render_notice(); ?>
 
             <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                 <?php wp_nonce_field( 'witen_save_bots', '_witen_nonce' ); ?>
                 <input type="hidden" name="action" value="witen_save_bots">
+                <?php if ( $core->is_using_socket() ) : ?>
+                    <input type="hidden" name="witen_catalog_preference_present" value="1">
+                    <p><label><input type="checkbox" name="witen_catalog_refresh" value="1" <?php checked( (bool) get_option( Witen_Bots::OPTION_SOCKET_REFRESH, false ) ); ?>>
+                        <?php esc_html_e( 'Check the Collector for updated crawler ranges every six hours', 'witen-blocker' ); ?></label>
+                        <br><?php esc_html_e( 'WordPress fetches the public catalog directly. Event reports still go through Warden.', 'witen-blocker' ); ?></p>
+                    <?php if ( ! get_option( Witen_Bots::OPTION_SOCKET_REFRESH, false ) && ! empty( $catalog['dataset_version'] ) ) : ?>
+                        <p><?php esc_html_e( 'Automatic catalog updates are off. Your crawler rules use the saved catalog.', 'witen-blocker' ); ?></p>
+                    <?php endif; ?>
+                <?php endif; ?>
 
                 <?php foreach ( $categories as $cat_key => $cat ) : ?>
                 <div class="witen-card">
@@ -952,7 +974,7 @@ class Witen_Admin {
                                 $current = 'blocked';
                             }
 
-                            $auth_label = $info['authoritative'] ? 'Yes' : 'Prefilter';
+                            $auth_label = $bot_name === 'Baiduspider' ? 'Forward-confirmed DNS' : ( $bot_name === 'Bytespider' ? 'User agent only' : ( $info['authoritative'] ? 'Yes' : 'Prefilter' ) );
                             $auth_class = $info['authoritative'] ? 'witen-badge witen-badge-safe' : 'witen-badge';
                             ?>
                             <tr class="bot-row" data-cat="<?php echo esc_attr( $cat_key ); ?>">
@@ -986,6 +1008,24 @@ class Witen_Admin {
                     <button type="submit" class="button button-primary"><?php esc_html_e( 'Save Bot Settings', 'witen-blocker' ); ?></button>
                 </p>
             </form>
+            <h2>AI content use in robots.txt</h2>
+            <p>Choose which content uses to decline in the robots.txt generated by WordPress. Clear a box to use your existing rules. A static file or CDN can serve a different response.</p>
+            <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
+                <?php wp_nonce_field( 'witen_crawler_robots' ); ?>
+                <input type="hidden" name="action" value="witen_crawler_robots">
+                <?php foreach ( [ 'Google-Extended' => 'Decline Gemini training and grounding', 'Applebot-Extended' => 'Decline Apple foundation-model training' ] as $token => $label ) : ?>
+                    <p><label><input type="checkbox" name="robots_tokens[<?php echo esc_attr( $token ); ?>]" value="1" <?php checked( in_array( $token, Witen_Crawler_Robots::selected(), true ) ); ?>> <?php echo esc_html( $label . ' (' . $token . ')' ); ?></label></p>
+                <?php endforeach; ?>
+                <button class="button button-primary" name="operation" value="save">Save content-use preferences</button>
+                <button class="button" name="operation" value="check">Check public robots.txt</button>
+            </form>
+            <?php $check = get_transient( Witen_Crawler_Robots::CHECK ); ?>
+            <?php if ( is_array( $check ) && $check['url'] === Witen_Crawler_Robots::public_url() ) : ?>
+                <p>Public check: <?php echo esc_html( $check['url'] . ' · ' . gmdate( 'Y-m-d H:i', $check['time'] ) . ' UTC' ); ?></p>
+                <?php if ( isset( $check['error'] ) ) : ?><p><?php echo esc_html( $check['error'] ); ?></p><?php endif; ?>
+                <?php foreach ( $check['status'] as $token => $status ) : ?><p><?php echo esc_html( $token . ' — ' . $status ); ?></p><?php endforeach; ?>
+            <?php endif; ?>
+
         </div>
         <?php
     }
@@ -1049,7 +1089,7 @@ class Witen_Admin {
 
                     <p class="submit"><button type="submit" class="button button-primary"><?php esc_html_e( 'Save & Validate', 'witen-blocker' ); ?></button></p>
                 </form>
-                <details class="description"><summary><?php esc_html_e( 'Connection diagnostics', 'witen-blocker' ); ?></summary>
+                <details id="witen-delivery" class="description"><summary><?php esc_html_e( 'Connection diagnostics', 'witen-blocker' ); ?></summary>
                     Installed plugin version: <strong><?php echo esc_html( Witen_Core::PLUGIN_VERSION ); ?></strong>.
                     Event queue: <?php echo (int) $queue_health['depth']; ?> pending,
                     oldest <?php echo (int) $queue_health['oldest_age_sec']; ?>s,
@@ -1779,7 +1819,6 @@ class Witen_Admin {
                     <p style="margin-top: 16px; color: #00a32a;">
                         <span class="witen-badge"><?php esc_html_e( 'No patterns detected', 'witen-blocker' ); ?></span>
                         No known malware patterns detected in the last scan.
-                        This does not establish that every file is safe or free of malware.
                     </p>
                 <?php else : ?>
                     <p style="margin-top: 16px; color: #646970;">
@@ -1829,7 +1868,7 @@ class Witen_Admin {
                 <?php if ( empty( $risky_users ) ) : ?>
                     <p style="color: #00a32a;">
                         <span class="witen-badge"><?php esc_html_e( 'No matching usernames', 'witen-blocker' ); ?></span>
-                        No accounts matched the checked common usernames. This check does not assess passwords or account compromise.
+                        No accounts matched the checked common usernames.
                     </p>
                 <?php else : ?>
                     <table class="witen-table">
@@ -2013,7 +2052,30 @@ class Witen_Admin {
     /**
      * @return void
      */
-    public function handle_save_bots() {
+    public function handle_crawler_robots(): void {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            wp_die( 'Unauthorized.' );
+        }
+        check_admin_referer( 'witen_crawler_robots' );
+        $operation = isset( $_POST['operation'] ) ? sanitize_key( wp_unslash( $_POST['operation'] ) ) : '';
+        if ( $operation === 'save' ) {
+            $tokens = [];
+            foreach ( Witen_Crawler_Robots::TOKENS as $token ) {
+                if ( isset( $_POST['robots_tokens'][ $token ] ) && is_string( $_POST['robots_tokens'][ $token ] )
+                    && '1' === sanitize_text_field( wp_unslash( $_POST['robots_tokens'][ $token ] ) ) ) {
+                    $tokens[] = $token;
+                }
+            }
+            update_option( Witen_Crawler_Robots::OPTION, $tokens, false );
+            delete_transient( Witen_Crawler_Robots::CHECK );
+        } elseif ( $operation === 'check' ) {
+            Witen_Crawler_Robots::check();
+        }
+        wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-bots' ) );
+        exit;
+    }
+
+    public function handle_save_bots(): void {
         if ( ! current_user_can( self::CAPABILITY ) ) {
             wp_die( 'Unauthorized.' );
         }
@@ -2023,6 +2085,9 @@ class Witen_Admin {
         $bot_states = isset( $_POST['bot_state'] ) && is_array( $_POST['bot_state'] ) ? wp_unslash( $_POST['bot_state'] ) : [];
         $bot_states = array_map( 'sanitize_text_field', $bot_states );
 
+        if ( Witen_Core::get_instance()->is_using_socket() && isset( $_POST['witen_catalog_preference_present'] ) ) {
+            update_option( Witen_Bots::OPTION_SOCKET_REFRESH, isset( $_POST['witen_catalog_refresh'] ) && $_POST['witen_catalog_refresh'] === '1', false );
+        }
         set_transient( 'witen_admin_notice', ( new Witen_Admin_Actions() )->save_bots( $bot_states ), 30 );
 
         wp_safe_redirect( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-bots' ) );

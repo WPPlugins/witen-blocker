@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
     exit;
 }
 
+require_once __DIR__ . '/class-crawler-robots.php';
 require_once __DIR__ . '/class-event-categories.php';
 require_once __DIR__ . '/class-client-ip-resolver.php';
 require_once __DIR__ . '/class-event-normalizer.php';
@@ -160,7 +161,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.58';
+	const PLUGIN_VERSION     = '0.6.59';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     /** Longest lockout Warden accepts from a WordPress caller (see Witen_Event_Normalizer). */
@@ -540,6 +541,7 @@ class Witen_Core {
 
         // Blocking reads the last-known-good local state only.
         add_action( 'init', [ $this, 'maybe_block_request_attack' ], 2 );
+        add_filter( 'robots_txt', [ Witen_Crawler_Robots::class, 'render' ], 20 );
         add_action( 'init', [ $this, 'block_bad_ips' ], 5 );
 
         // --- Event hooks ---
@@ -1990,7 +1992,7 @@ class Witen_Core {
     }
 
     public function maybe_sync_bot_catalog(): bool {
-        if ( $this->using_socket || $this->collector_url === '' || ! function_exists( 'wp_remote_get' ) ) {
+        if ( ( $this->using_socket && ! get_option( Witen_Bots::OPTION_SOCKET_REFRESH, false ) ) || $this->collector_url === '' || ! function_exists( 'wp_remote_get' ) ) {
             return false;
         }
         $last_fetch = (int) get_option( Witen_Bots::OPTION_LAST_FETCH, 0 );
@@ -2004,14 +2006,15 @@ class Witen_Core {
         set_transient( $lock, 1, 60 );
         $metadata = Witen_Bots::get_catalog_metadata();
         $headers = [ 'Accept' => 'application/json' ];
-        if ( $this->api_key !== '' ) {
+        if ( ! $this->using_socket && $this->api_key !== '' ) {
             $headers['Authorization'] = 'Bearer ' . $this->api_key;
         }
         if ( ! empty( $metadata['dataset_version'] ) ) {
             $headers['If-None-Match'] = '"' . $metadata['dataset_version'] . '"';
         }
-        $response = wp_remote_get( $this->collector_url . '/api/v1/bot-data', [
+        $response = wp_remote_get( $this->collector_url . '/api/v1/bot-data?crawler_policy=2', [
             'timeout'             => 15,
+            'user-agent'          => 'Witen-Blocker/' . self::PLUGIN_VERSION,
             'redirection'         => 0,
             'limit_response_size' => 10 * 1024 * 1024,
             'headers'             => $headers,
@@ -2021,7 +2024,7 @@ class Witen_Core {
             return false;
         }
         $status = (int) wp_remote_retrieve_response_code( $response );
-        if ( $status === 304 ) {
+        if ( $status === 304 && ! empty( $metadata['dataset_version'] ) ) {
             update_option( Witen_Bots::OPTION_LAST_FETCH, time(), false );
             return true;
         }
@@ -2194,6 +2197,15 @@ class Witen_Core {
             $this->do_block( $ip, 'user_agent_missing' );
         }
 
+        $claim = Witen_Crawler_Policy::claim( self::server_text( 'HTTP_USER_AGENT' ) );
+        $proof = $claim === null ? '' : ( Witen_Crawler_Policy::catalog()['identities'][ $claim ]['proof'] ?? '' );
+        if ( $proof === 'observe' && false === get_transient( 'witen_crawler_seen_' . $claim ) ) {
+            set_transient( 'witen_crawler_seen_' . $claim, time(), DAY_IN_SECONDS );
+        }
+        if ( $proof === 'declared' && $claim !== null && Witen_Bots::is_bot_blocked( $claim ) ) {
+            $this->do_block( $ip, 'user_bot_block' );
+        }
+
         // Enforce bot policy only after both UA and collector-managed network
         // identity match. A spoofed bot UA cannot invoke an allow/block policy.
         $verified_bot = $this->get_verified_bot( $ip );
@@ -2201,7 +2213,8 @@ class Witen_Core {
             if ( Witen_Bots::is_bot_blocked( $verified_bot ) ) {
                 $this->do_block( $ip, 'user_bot_block' );
             }
-            if ( Witen_Bots::is_bot_allowed( $verified_bot ) ) {
+            $rule = Witen_Crawler_Policy::catalog()['identities'][ $verified_bot ] ?? null;
+            if ( ( $rule === null || $rule['purpose'] === 'existing' || $rule['legacy_meta'] ) && Witen_Bots::is_bot_allowed( $verified_bot ) ) {
                 return;
             }
         }
@@ -2246,6 +2259,9 @@ class Witen_Core {
         if ( $info === null ) {
             return null;
         }
+        if ( $bot_name === 'Baiduspider' ) {
+            return Witen_Bots::is_bot_blocked( $bot_name ) && Witen_Crawler_Policy::verified_baidu( $ip ) ? $bot_name : null;
+        }
         // Check IPv4 and IPv6 network ranges.
         $v4 = Witen_Bots::ip_in_cidr_list( $ip, $info['ipv4'] ?? [] );
         $v6 = Witen_Bots::ip_in_cidr_list( $ip, $info['ipv6'] ?? [] );
@@ -2267,6 +2283,9 @@ class Witen_Core {
 
     /** Reject this request without installing an IP ban or resolving a host. */
     private function deny_request( string $ip, string $reason ): void {
+        if ( $reason === 'user_bot_block' && ! headers_sent() ) {
+            header( 'X-Witen-Crawler-Policy: denied' );
+        }
         status_header( 403 );
         $this->log_block( $ip, $reason );
         wp_die( 'Access denied', 'Blocked', [ 'response' => 403 ] );
@@ -2563,6 +2582,12 @@ class Witen_Core {
 		] );
         if ( count( $this->recent_blocks ) > self::MAX_RECENT_BLOCKS ) {
             array_pop( $this->recent_blocks );
+        }
+
+        // A site owner's crawler preference is local and carries no hostile reputation.
+        if ( $reason === 'user_bot_block' ) {
+            $this->save_state();
+            return;
         }
 
         // Buffer a block event for telemetry.
@@ -2916,6 +2941,11 @@ class Witen_Core {
         $ua   = self::server_text( 'HTTP_USER_AGENT' );
         $name = Witen_Bots::identify_bot_from_ua( $ua );
         if ( $name === null ) {
+            return;
+        }
+        $rule = Witen_Crawler_Policy::catalog()['identities'][ $name ] ?? null;
+        if ( $rule !== null && $rule['purpose'] !== 'existing' && ! $rule['legacy_meta'] ) {
+            // A claim outside a published snapshot supplies no independent evidence of abuse.
             return;
         }
         // Score the IP against the claimed bot's network ranges.

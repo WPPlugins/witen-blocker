@@ -1,5 +1,12 @@
 === Witen Blocker Changelog ===
 
+= 0.6.59 =
+* On sites using Warden, enable automatic crawler catalog updates in Known Bots.
+* The dashboard links to the Spam folder when it contains comments. The link disappears when you clear the folder.
+* Choose which crawlers can train on your content, index pages for search, fetch pages for users, or build link previews. Your existing choices carry forward.
+* Set Google-Extended and Applebot-Extended preferences in the Bots page and check which rules your public robots.txt serves.
+* Site Health flags affected WordPress versions when Imagick is loaded and identifies the WordPress update for your branch.
+
 = 0.6.58 =
 * WordPress blocks sign-in, registration and probe requests as soon as a visitor reaches a lockout threshold, including while Warden is processing the firewall request.
 * Connected tools now show how long WordPress will hold a sign-in lockout, even when Warden uses a shorter firewall block.
@@ -17,7 +24,7 @@
 * One pingback per XML-RPC request. Before 7.1.5, one request could carry any number of pingbacks, and your site fetched every linked page. Witen answers the first and refuses the rest, the same limit WordPress 7.1.5 sets, and records one block for the request. Jetpack, the mobile apps, and ordinary pingbacks keep working.
 
 = 0.6.56 =
-* Slow password guessing is now locked out. An attacker who tried one password every few minutes stayed under the limit of 5 failed sign-ins in 5 minutes and could keep going for days; one address did exactly that against a test site for eleven hours, once every 160 seconds. Witen now also counts the hour: 20 failed sign-ins from one address within an hour lock it out for a day. A day, because an hour would hand the guesser 20 more tries every two hours. With Warden on the server the lockout is at the firewall, as before.
+* Twenty failed sign-ins from one address within an hour now trigger a one-day lockout. With Warden on the server, the firewall also enforces the lockout when it can see the visitor’s address.
 * Someone who mistypes and then signs in stops counting, so several people sharing one office address are not locked out by each other's typos. A sign-in clears only that account's own failures: an attacker who holds one account cannot use it to wipe the guesses made against yours. If a whole office does trip the limit, add its address to your never-block list.
 * Failed application-password sign-ins, which other programs use to reach your site, now count toward both limits. They were not counted at all.
 * The activity log now says when an address is locked out for failed sign-ins and which limit it reached, the fast one or the slow one.
@@ -75,8 +82,8 @@
 * Bundle Witen SDK 1.8.2.
 
 = 0.6.54 =
-* The server rules page no longer gives your site a letter grade, on purpose. The grade rewarded rules that switch features off, such as blocking XML-RPC, which breaks Jetpack and the WordPress mobile apps, and it dropped whenever we added a rule. It now shows how many recommended rules are on.
-* Recommended rules have no real downside for a normal site. "Turn on recommended rules" replaces "Enable All" and never turns on an optional rule.
+* The server rules page shows how many recommended rules are on. Optional rules, such as blocking XML-RPC, are listed separately.
+* "Turn on recommended rules" replaces "Enable All" and never turns on an optional rule.
 * Blocking XML-RPC and hiding the server signature are now optional rules, listed apart with what each one turns off. If you already block XML-RPC, it stays blocked. Most sites can leave XML-RPC on: login lockout already covers it, and WordPress checks only one password per XML-RPC request.
 * New recommended rule: block the upgrade folder. WordPress 7.1.4 fixed an attack on wp-content/upgrade during updates; this rule refuses every web request into that folder. A one-time notice on Witen pages offers to turn it on.
 * When your server lets WordPress load its own pages, every change to .htaccess now checks, past any cache, that your site still loads, and puts the file back if it does not. Where the check cannot run, Witen says so and tells you how to undo the change. On a host that does not allow a rule, the other recommended rules still turn on, and Witen names the one it left off.
@@ -137,10 +144,9 @@
 * Block page-template traversal attempts (CVE-2026-87902) before template selection, including encoded values and POST parameters.
 * Reject these requests locally without depending on Collector DNS or installing an IP ban.
 * Report the detection and denied outcome without sending query parameters or form contents.
-* Rewrite the directory readme around protection, setup, and everyday use.
 
 = 0.6.46 =
-* Clarify setup instructions, service disclosures, and the plugin directory description.
+* The setup guide lists the external services WordPress contacts.
 
 = 0.6.45 =
 * Retry reporting in the background with persistent backoff and visible failure details.
@@ -163,7 +169,6 @@
 = 0.6.40 =
 * Store bundled bot identities in readable JSON with their source and license.
 * Require explicit socket configuration before sharing events with local Warden.
-* Clarify socket-mode consent and narrow admin request-check annotations.
 * Reject malformed enrollment responses without consuming the setup token.
 
 = 0.6.39 =
@@ -180,7 +185,6 @@
 * Reject malformed backup restore content and identifiers before modifying files.
 * Restrict shared-file backup requests to the main site and honor backup opt-out.
 * Allow opted-in background restores without weakening administrator permissions.
-* Format nine bundled PHP SDK classes without changing their behavior.
 
 = 0.6.36 =
 * Require enrollment, administrator permission, and a nonce before sending a manual IP lookup to the collector.
@@ -206,11 +210,10 @@
 * Clarify blocklist and comment-spam counters, login URL behavior, server-signature scope, and the outage, bot-policy, and data-sharing FAQs.
 
 = 0.6.31 =
-* Clarify standalone connection setup and remove internal credential-exchange language from customer notices.
+* Connection notices explain how to connect a standalone WordPress site to Witen.
 
 = 0.6.30 =
 * Refresh blocklists and network intelligence correctly through local Warden socket connections.
-* Keep development files and build metadata out of the installable package.
 
 = 0.6.29 =
 * Persist the recovered event total immediately when upgrading from an older release.
@@ -225,7 +228,7 @@
 
 = 0.6.26 =
 * Create the bot catalog cache directory on fresh WordPress installations.
-* Document every runtime external service and satisfy WordPress.org Plugin Check requirements.
+* The privacy information lists the services your site contacts and what it shares with each.
 
 = 0.6.25 =
 * Delegate transport, credential, cache, and decision-receipt behavior to the shared Witen PHP SDK.
