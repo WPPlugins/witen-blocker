@@ -1,6 +1,6 @@
 <?php
 /**
- * Local Site Health guidance for the WordPress Ghostscript upload advisory.
+ * Local Site Health guidance for media security advisories.
  *
  * @package Witen
  */
@@ -25,6 +25,47 @@ final class Witen_Media_Site_Health {
 		'6.9' => 7,
 		'7.0' => 4,
 	];
+
+	/**
+	 * Register local guidance only when an affected ActivityPub is running.
+	 *
+	 * @param array<string, array<string, mixed>> $tests WordPress Site Health tests.
+	 * @return array<string, array<string, mixed>>
+	 */
+	public static function activitypub_test( array $tests ): array {
+		$version = defined( 'ACTIVITYPUB_PLUGIN_VERSION' ) ? constant( 'ACTIVITYPUB_PLUGIN_VERSION' ) : null;
+		if ( $version === null && is_plugin_active( 'activitypub/activitypub.php' ) ) {
+			$version = get_plugins()['activitypub/activitypub.php']['Version'] ?? null;
+		}
+		if ( is_string( $version ) && preg_match( '/^\d/', $version ) && version_compare( $version, '9.4.4', '<' ) ) {
+			$tests['direct']['witen_activitypub_uploads'] = [
+				'label' => __( 'ActivityPub media cache security', 'witen-blocker' ),
+				'test'  => [ self::class, 'activitypub_warning' ],
+			];
+		}
+		return $tests;
+	}
+
+	/** @return array<string, mixed> WordPress Site Health result. */
+	public static function activitypub_warning(): array {
+		require_once __DIR__ . '/class-htaccess-hardening.php';
+		$rules = Witen_Htaccess_Hardening::get_enabled_rules();
+		if ( ! array_key_exists( 'uploads_php_block', $rules ) ) {
+			$status = __( 'Witen cannot configure an Apache rule for this uploads URL. Ask the host serving media to disable PHP execution there.', 'witen-blocker' );
+		} elseif ( $rules['uploads_php_block'] ) {
+			$status = __( 'Block PHP in uploads is enabled in Witen settings. Verify that your serving web server honors the Apache rule.', 'witen-blocker' );
+		} else {
+			$status = __( 'Block PHP in uploads is off in Witen settings. On Apache, review this rule in Witen’s Security Scan. On other servers, ask your host to disable PHP execution in uploads.', 'witen-blocker' );
+		}
+		return [
+			'label'       => __( 'Update ActivityPub to 9.4.4 or later', 'witen-blocker' ),
+			'status'      => 'critical',
+			'badge'       => [ 'label' => __( 'Security', 'witen-blocker' ), 'color' => 'blue' ],
+			'description' => '<p>' . esc_html__( 'CVE-2026-131965 allows remote comment media to place PHP files in uploads. Update ActivityPub even if the server already blocks execution, and review files already present.', 'witen-blocker' ) . '</p><p>' . esc_html( $status ) . '</p>',
+			'actions'     => '<p><a href="' . esc_url( 'https://wordpress.org/plugins/activitypub/#developers' ) . '">' . esc_html__( 'ActivityPub release notes', 'witen-blocker' ) . '</a></p>',
+			'test'        => 'witen_activitypub_uploads',
+		];
+	}
 
 	/**
 	 * Add a warning only for the published ranges and a loaded Imagick extension.

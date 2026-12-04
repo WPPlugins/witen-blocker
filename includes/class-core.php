@@ -161,7 +161,7 @@ class Witen_Core {
 	const RECEIPT_BUFFER_MAX = 500;
     const EVENT_MAX_AGE_SEC  = 604800;
     const DB_VERSION         = '1.0.0';
-	const PLUGIN_VERSION     = '0.6.59';
+	const PLUGIN_VERSION     = '0.6.60';
     const OPTION_PREFIX      = 'witen_';
     const DEFAULT_SOCKET_PATH = '/run/witen/warden-ingest.sock';
     /** Longest lockout Warden accepts from a WordPress caller (see Witen_Event_Normalizer). */
@@ -5313,7 +5313,7 @@ class Witen_Core {
     public static function block_source_label( string $reason ): string {
         $labels = [
             'manual_block' => 'Local / manual',
-            'local_ban' => 'Local login defense',
+            'local_ban' => 'Local IP lockout',
             'blocklist_match' => 'Witen feed',
             'user_bot_block' => 'Disallowed bot policy',
             'user_agent_missing' => 'Missing User-Agent policy',

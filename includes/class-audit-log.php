@@ -169,6 +169,58 @@ class Witen_Audit_Log {
     }
 
     /**
+     * Review recent My Account refusals using the form marker stored with each audit record.
+     * The extra row distinguishes a full sample from a truncated one.
+     *
+     * @return array{total:int, truncated:bool, repeat_addresses:int, recent:list<array{at:string,ip:string,reasons:list<string>}>}|null
+     */
+    public static function woocommerce_signup_review(): ?array {
+        if ( ! self::has_db() ) {
+            return null;
+        }
+        global $wpdb;
+        // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- bounded administrator report on the plugin's audit table.
+        $rows = $wpdb->get_results( $wpdb->prepare(
+            'SELECT created_at, ip, details FROM %i WHERE event_type = %s AND created_at >= DATE_SUB(NOW(), INTERVAL 7 DAY) AND details LIKE %s ORDER BY id DESC LIMIT 101',
+            self::get_table_name(), 'signup_spam_blocked', '%"form":"woocommerce"%'
+        ), ARRAY_A );
+        if ( ! is_array( $rows ) || ! empty( $wpdb->last_error ) ) {
+            return null;
+        }
+
+        $addresses = [];
+        $recent    = [];
+        $total     = 0;
+        foreach ( $rows as $row ) {
+            $details = json_decode( (string) ( $row['details'] ?? '' ), true );
+            if ( ! is_array( $details ) || ( $details['form'] ?? '' ) !== 'woocommerce' ) {
+                continue;
+            }
+            if ( ++$total > 100 ) {
+                break;
+            }
+            $ip = (string) ( $row['ip'] ?? '' );
+            if ( filter_var( $ip, FILTER_VALIDATE_IP ) !== false ) {
+                $addresses[ $ip ] = ( $addresses[ $ip ] ?? 0 ) + 1;
+            }
+            if ( count( $recent ) < 5 ) {
+                $reasons  = is_array( $details['reasons'] ?? null ) ? $details['reasons'] : [];
+                $recent[] = [
+                    'at'      => (string) ( $row['created_at'] ?? '' ),
+                    'ip'      => $ip,
+                    'reasons' => array_values( array_filter( Witen_Signup_Spam::CHECKS, static fn( $check ) => in_array( $check, $reasons, true ) ) ),
+                ];
+            }
+        }
+        return [
+            'total'            => min( $total, 100 ),
+            'truncated'        => $total > 100,
+            'repeat_addresses' => count( array_filter( $addresses, static fn( $count ) => $count > 1 ) ),
+            'recent'           => $recent,
+        ];
+    }
+
+    /**
      * Count audit events, optionally filtered by type.
      *
      * @param string $type

@@ -1,5 +1,9 @@
 === Witen Blocker Changelog ===
 
+= 0.6.60 =
+* In Witen Settings, WooCommerce stores can review recent blocked My Account registrations, the reasons, and repeat addresses from the last seven days.
+* Site Health flags active ActivityPub versions before 9.4.4 and shows the local setting for blocking PHP in uploads.
+
 = 0.6.59 =
 * On sites using Warden, enable automatic crawler catalog updates in Known Bots.
 * The dashboard links to the Spam folder when it contains comments. The link disappears when you clear the folder.

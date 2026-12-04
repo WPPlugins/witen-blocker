@@ -2,9 +2,9 @@
 Contributors: witenlabs
 Tags: security, firewall, limit login attempts, 2fa, block ai crawlers
 Requires at least: 6.2
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 8.1
-Stable tag: 0.6.59
+Stable tag: 0.6.60
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -164,6 +164,10 @@ The screenshots show example accounts.
 
 == Changelog ==
 
+= 0.6.60 =
+* In Witen Settings, WooCommerce stores can review recent blocked My Account registrations, the reasons, and repeat addresses from the last seven days.
+* Site Health flags active ActivityPub versions before 9.4.4 and shows the local setting for blocking PHP in uploads.
+
 = 0.6.59 =
 * On sites using Warden, enable automatic crawler catalog updates in Known Bots.
 * The dashboard links to the Spam folder when it contains comments. The link disappears when you clear the folder.
@@ -190,7 +194,7 @@ The screenshots show example accounts.
 * **A renamed login page stays hidden.** Visiting /wp-admin/ without being signed in now answers "not found" instead of sending you to your login address, and so do /login, /admin, and /dashboard. Bookmark your login address. Adding ?witen_login=1 to your home page no longer opens the login.
 * **Your login names are kept from visitors.** Asking your site for a user by number (yoursite/?author=1) or through the REST API now answers "not found" to anyone who is not signed in. The sign-in screen says "The username or password is incorrect" whether the name or the password was wrong, and the password-reset screen says "check your email" for any name, so a mistyped username there shows no error. Author pages stay unless you turn on "Also hide author pages" under Settings, Advanced.
 * **New screens.** An activity log, linked from the dashboard, shows the blocks, sign-ins, scans, and setting changes Witen recorded, keeps 90 days, and can be emptied. The Firewall page lists the lockouts your site is holding, each with a Lift link.
-* **Signup spam is refused before the account exists**, on by default, on the WordPress registration screen, multisite signup, and the WooCommerce account form. You choose how strict usernames are.
+* **Signup spam is refused before the account exists**, on by default, on the WordPress registration screen, multisite signup, and the WooCommerce account form. You choose how strict usernames are. On stores running WooCommerce, Witen > Settings shows recent refused My Account signups, repeat addresses, and the checks that refused registration.
 * **Two-factor after a key change.** If you change the security keys in wp-config.php, the sign-in screen now says authenticator codes need setting up again and asks for a recovery code, and administrators see a notice.
 * **Connected tools.** With WordPress 6.9 or later, tools you connect as an administrator can read your protection status. They can change blocking only after you turn that on under Settings, Advanced.
 
@@ -247,6 +251,9 @@ Every change is listed in changelog.txt in the download.
 See `changelog.txt` in the download for older releases.
 
 == Upgrade Notice ==
+
+= 0.6.60 =
+Review blocked WooCommerce registrations in Witen Settings and ActivityPub media cache exposure in Site Health.
 
 = 0.6.59 =
 Choose crawler access by purpose and verify your public robots.txt preferences in the Bots page.

@@ -42,6 +42,7 @@ class Witen_Admin {
         add_filter( 'plugin_row_meta', [ $this, 'plugin_row_meta' ], 10, 2 );
         add_action( 'admin_post_witen_crawler_robots', [ $this, 'handle_crawler_robots' ] );
 		add_filter( 'site_status_tests', [ Witen_Media_Site_Health::class, 'add_tests' ] );
+		add_filter( 'site_status_tests', [ Witen_Media_Site_Health::class, 'activitypub_test' ] );
         add_action( 'admin_post_witen_save_bots', [ $this, 'handle_save_bots' ] );
 		add_action( 'admin_post_witen_integrity_action', [ $this, 'handle_integrity_action' ] );
 		add_action( 'admin_post_witen_save_login_slug', [ $this, 'handle_save_login_slug' ] );
@@ -322,6 +323,11 @@ class Witen_Admin {
                     <li><?php esc_html_e( 'Known template traversal and comment exploit requests are blocked.', 'witen-blocker' ); ?></li>
                     <li><?php esc_html_e( 'Daily file scans check changes and suspicious patterns.', 'witen-blocker' ); ?></li>
                 </ul>
+                <?php if ( $this->current_allowlist_candidate( $core ) !== null ) : ?>
+                    <p><strong><?php esc_html_e( 'Review your current IP before testing protection.', 'witen-blocker' ); ?></strong>
+                        <a href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-allowlist&current=1#witen-add-allowlist' ) ); ?>"><?php esc_html_e( 'Review this connection for the allowlist', 'witen-blocker' ); ?></a>
+                    </p>
+                <?php endif; ?>
                 <p><a href="<?php echo esc_url( admin_url( 'profile.php#witen-2fa' ) ); ?>"><?php esc_html_e( 'Set up two-factor authentication', 'witen-blocker' ); ?></a>
                     · <a href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-bots' ) ); ?>"><?php esc_html_e( 'Choose which AI crawlers can visit', 'witen-blocker' ); ?></a>
                     · <a href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::MENU_SLUG . '-settings' ) ); ?>"><?php esc_html_e( 'Connect a Witen account (optional)', 'witen-blocker' ); ?></a>
@@ -467,9 +473,10 @@ class Witen_Admin {
                 <?php if ( empty( $recent ) ) : ?>
                     <p style="color: #646970;"><?php esc_html_e( 'No blocks served yet.', 'witen-blocker' ); ?></p>
                 <?php else : ?>
-                    <table class="witen-table" style="font-size: 13px;"><thead><tr><th><?php esc_html_e( 'Time', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'IP', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'Source', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'Reason', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'URL', 'witen-blocker' ); ?></th></tr></thead><tbody>
+                    <p class="description"><?php esc_html_e( 'An active IP lockout applies across WordPress. The request shown is the one WordPress denied during the lockout.', 'witen-blocker' ); ?></p>
+                    <table class="witen-table" style="font-size: 13px;"><thead><tr><th><?php esc_html_e( 'Time', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'IP', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'Source', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'Reason', 'witen-blocker' ); ?></th><th><?php esc_html_e( 'Request denied', 'witen-blocker' ); ?></th></tr></thead><tbody>
                     <?php foreach ( $recent as $entry ) : ?>
-                        <tr><td><?php echo esc_html( human_time_diff( $entry['timestamp'], $now ) ); ?> ago</td><td class="ip"><?php echo esc_html( $entry['ip'] ); ?></td><td><?php echo esc_html( $entry['source'] ?? Witen_Core::block_source_label( (string) ( $entry['reason'] ?? '' ) ) ); ?></td><td><?php echo esc_html( $entry['reason'] ); ?></td><td style="max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><?php echo esc_html( ( $entry['method'] ?? 'GET' ) . ' ' . ( $entry['uri'] ?? $entry['url'] ?? '/' ) ); ?></td></tr>
+                        <tr><td><?php echo esc_html( human_time_diff( $entry['timestamp'], $now ) ); ?> ago</td><td class="ip"><?php echo esc_html( $entry['ip'] ); ?></td><td><?php echo esc_html( Witen_Core::block_source_label( (string) ( $entry['reason'] ?? '' ) ) ); ?></td><td><?php echo esc_html( $entry['reason'] ); ?></td><td style="max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;"><?php echo esc_html( ( $entry['method'] ?? 'GET' ) . ' ' . ( $entry['uri'] ?? $entry['url'] ?? '/' ) ); ?></td></tr>
                     <?php endforeach; ?>
                     </tbody></table>
                 <?php endif; ?>
@@ -1172,6 +1179,7 @@ class Witen_Admin {
                     printf( esc_html__( 'Refused today: %1$s. Total: %2$s.', 'witen-blocker' ), esc_html( number_format_i18n( $signups_today ) ), esc_html( number_format_i18n( Witen_Signup_Spam::get_total_blocked() ) ) ); ?></p>
                     <button type="submit" class="button"><?php esc_html_e( 'Save signup protection', 'witen-blocker' ); ?></button>
                 </form>
+                <?php if ( defined( 'WC_VERSION' ) ) { require __DIR__ . '/../templates/woocommerce-signup-review.php'; } ?>
             </div>
 
             <div class="witen-card" id="witen-vulnerability-alerts">
@@ -1477,6 +1485,18 @@ class Witen_Admin {
     // Allowlist
     // ----------------------------------------------------------------
 
+    private function current_allowlist_candidate( Witen_Core $core ): ?string {
+        if ( ! current_user_can( self::CAPABILITY ) ) {
+            return null;
+        }
+        $client = $core->client_ip_result();
+        $ip = $client->clientIp;
+        if ( ! $client->isEnforceable() || $ip === null || \Witen\Security\NetworkAddress::isLocalMachine( $ip ) || $core->is_allowlisted_address( $ip ) ) {
+            return null;
+        }
+        return $ip;
+    }
+
     /**
      * @return void
      */
@@ -1484,14 +1504,18 @@ class Witen_Admin {
         $core = Witen_Core::get_instance();
         $list = $core->get_allowlist();
 		$labels = $core->get_allowlist_labels();
+        // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Read-only prefill. The save form has its own nonce.
+        $current = isset( $_GET['current'] ) && is_string( $_GET['current'] ) ? filter_var( wp_unslash( $_GET['current'] ), FILTER_VALIDATE_REGEXP, [ 'options' => [ 'regexp' => '/\A1\z/' ] ] ) : false;
+        $suggested_ip = $current === '1' ? $this->current_allowlist_candidate( $core ) : null;
         arsort( $list, SORT_NUMERIC );
         ?>
         <div class="wrap witen-wrap"><h1><?php esc_html_e( 'Allowlist', 'witen-blocker' ); ?></h1><?php $this->render_firewall_navigation(); $this->render_notice(); ?>
-            <div class="witen-card"><h2><?php esc_html_e( 'Add to Allowlist', 'witen-blocker' ); ?></h2><p class="description"><?php esc_html_e( 'Only IPs you add appear here. These user-managed IPs bypass all blocking checks; collector-managed known-bot policy is configured separately.', 'witen-blocker' ); ?></p>
-                <?php if ( $core->is_using_socket() ) : ?><p class="description witen-warden-allowlist"><?php esc_html_e( 'Allowlisted addresses are never locked out for failed sign-ins and pass every WordPress check. Warden\'s firewall keeps its own exceptions: if an address is on the Witen blocklist, also add it to never_block in /etc/witen/warden.toml and run', 'witen-blocker' ); ?> <code>sudo warden reload</code></p><?php endif; ?>
+            <div class="witen-card" id="witen-add-allowlist"><h2><?php esc_html_e( 'Add to Allowlist', 'witen-blocker' ); ?></h2><p class="description"><?php esc_html_e( 'Only IPs you add appear here. These user-managed IPs bypass all blocking checks; collector-managed known-bot policy is configured separately.', 'witen-blocker' ); ?></p>
+                <?php if ( $suggested_ip !== null ) : ?><p class="description"><?php esc_html_e( 'This is the address WordPress sees for this connection. Confirm it is a connection you control, add a label, and save. If your ISP changes the address, review the entry again.', 'witen-blocker' ); ?></p><?php endif; ?>
+                <?php if ( $core->is_using_socket() ) : ?><p class="description witen-warden-allowlist"><?php esc_html_e( 'Addresses on this list are never locked out for failed sign-ins to WordPress. For SSH and firewall protection on a server you manage directly, add your trusted management address to never_block in /etc/witen/warden.toml under [jail], then run', 'witen-blocker' ); ?> <code>sudo warden reload</code>. <?php esc_html_e( 'Managed servers can receive the account allowlist when they sync their Warden configuration. Keep a working SSH session while you confirm the exception.', 'witen-blocker' ); ?></p><?php endif; ?>
                 <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" style="display: flex; gap: 10px; align-items: flex-end;">
                     <?php wp_nonce_field( 'witen_allowlist_ip', '_witen_nonce' ); ?><input type="hidden" name="action" value="witen_allowlist_ip">
-                    <div><input type="text" name="ip" placeholder="IP address" required pattern="[0-9a-fA-F:.\/]+" style="width: 250px;"></div>
+                    <div><input type="text" name="ip" value="<?php echo esc_attr( $suggested_ip ?? '' ); ?>" placeholder="IP address" required pattern="[0-9a-fA-F:.\/]+" style="width: 250px;"></div>
 					<div><input type="text" name="label" placeholder="Label, e.g. office VPN" maxlength="200" required style="width: 250px;"></div>
                     <button type="submit" class="button button-primary"><?php esc_html_e( 'Allowlist IP', 'witen-blocker' ); ?></button></form></div>
             <div class="witen-card">
